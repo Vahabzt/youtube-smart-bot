@@ -1,0 +1,14 @@
+{
+  "name": "youtube-smart-bot",
+  "version": "1.0.0",
+  "description": "YouTube Smart Bot - Channel Manager",
+  "main": "index.js",
+  "scripts": {
+    "start": "node index.js"
+  },
+  "dependencies": {
+    "express": "^4.21.2",
+    "googleapis": "^144.0.0",
+    "dotenv": "^16.4.7"
+  }
+}
