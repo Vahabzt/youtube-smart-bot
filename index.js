@@ -148,7 +148,7 @@ app.get("/", (_req, res) => {
 <div class="quick"><button data-cmd="وضعیت ربات">وضعیت ربات</button><button data-cmd="موضوع جدید پیشنهاد بده">موضوع جدید</button><button data-cmd="برنامه محتوایی بساز">برنامه محتوا</button><button data-cmd="ویدیوهای اخیر کانال">ویدیوهای کانال</button><button data-cmd="راهنما">راهنما</button></div>
 <form id="form" class="compose"><input id="message" maxlength="1000" autocomplete="off" placeholder="دستور خود را بنویسید…" required><button id="send" type="submit">ارسال</button></form>
 <div class="hint">چت آزاد هوش مصنوعی پس از تنظیم کلید امن سرویس فعال می‌شود. در صورت پایان سهمیه رایگان، هیچ پرداختی انجام نمی‌شود. دستور انتشار عمومی یا آپلود خودکار از این صفحه اجرا نمی‌شود.</div></section>
-<nav class="links"><a href="/channel">اطلاعات کانال</a><a href="/videos">ویدیوهای اخیر</a><a href="/growth">مرکز رشد کانال</a><a href="/health">سلامت ربات</a><a href="/auth/google">اتصال گوگل</a></nav></main>
+<nav class="links"><a href="/channel">اطلاعات کانال</a><a href="/videos">ویدیوهای اخیر</a><a href="/growth">مرکز رشد کانال</a><a href="/brand">مدیریت برند</a><a href="/health">سلامت ربات</a><a href="/auth/google">اتصال گوگل</a></nav></main>
 <script>
 const chat=document.getElementById('chat'),form=document.getElementById('form'),input=document.getElementById('message'),send=document.getElementById('send');
 function add(m){const d=document.createElement('div');d.className='msg '+(m.role==='user'?'user':'bot');const t=document.createElement('div');t.textContent=m.text;d.appendChild(t);chat.appendChild(d);chat.scrollTop=chat.scrollHeight}
@@ -1488,6 +1488,18 @@ app.post("/api/chat", async (req, res) => {
   if (chatHistory.length > 40) chatHistory.splice(0, chatHistory.length - 40);
   try { persistState(); } catch (error) { console.error("Chat history persistence failed:", error.message); }
   res.json({ reply, actionUrl });
+});
+
+
+app.get("/brand", (_req, res) => {
+  res.type("html").send(`<!doctype html><html lang="fa" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>مدیریت برند | ربات هوشمند</title>
+  <style>body{margin:0;background:#0b1220;color:#eef3fb;font-family:Tahoma,Arial,sans-serif}.wrap{max-width:760px;margin:32px auto;padding:18px}.card{background:#111c2d;border:1px solid #2b3c55;border-radius:18px;padding:22px;margin:14px 0}.muted{color:#9eafc7;line-height:1.9}.tag{color:#e8c879}a{color:#e8c879}h1{font-size:23px}</style></head><body><main class="wrap">
+  <p><a href="/">← بازگشت به داشبورد</a></p><h1>مدیریت برند کانال</h1><p class="muted">پیشنهاد آماده برای بازطراحی هویت کانال</p>
+  <section class="card"><h2 class="tag">جهان‌نما</h2><p>شعار: دانستنی‌های جهان</p><p class="muted">هویت پیشنهادی برای محتوای جهانی درباره زندگی مردم، اقتصاد، فرهنگ، فناوری، تاریخ و رویدادهای روز.</p></section>
+  <section class="card"><h3>توضیحات پیشنهادی کانال</h3><p class="muted">به جهان‌نما خوش آمدید؛ پنجره‌ای به زندگی مردم، فرهنگ‌ها، اقتصاد، تاریخ و شگفتی‌های سراسر جهان. هر ویدئو دریچه‌ای تازه به دانستنی‌های جذاب و واقعی دنیاست. همراه ما باشید تا جهان را بهتر بشناسیم.</p></section>
+  <section class="card"><h3>اعمال تغییرات در یوتیوب</h3><p class="muted">این صفحه هویت پیشنهادی را آماده و متمرکز می‌کند. YouTube Data API امکان تغییر تصویر پروفایل کانال را ارائه نمی‌کند؛ بنابراین ربات نمی‌تواند ادعا کند عکس یا نام را در کانال تغییر داده است.</p><p><a href="https://studio.youtube.com/channel/" target="_blank" rel="noopener">باز کردن YouTube Studio برای اعمال تغییرات</a></p></section>
+  <section class="card"><h3>وضعیت اتصال</h3><p class="muted">اتصال گوگل: ${savedTokens ? "متصل" : "نیازمند اتصال"}</p><p class="muted">شناسه کانال از مسیر <a href="/channel">/channel</a> قابل بررسی است.</p></section>
+  </main></body></html>`);
 });
 
 // Create the state file immediately so storage readiness is visible after startup.
