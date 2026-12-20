@@ -182,7 +182,7 @@ async function createCinematicVideo(plan) {
       credits.push(item);
 
       const audioPath = path.join(dir, "voice-" + i + ".mp3");
-      const narrationText = String(section.text).slice(0, 900);
+      const narrationText = String(section.text).slice(0, 1100);
       let voice;
       if (process.env.FISH_API_KEY) {
         voice = await fetch("https://api.fish.audio/v1/tts", {
@@ -208,14 +208,18 @@ async function createCinematicVideo(plan) {
       await fs.promises.writeFile(overlayPath, landscape
         ? makeLandscapeOverlay(plan, section, i, sections.length)
         : makeOverlay(plan, section, i, sections.length, item.license));
+      const audioDuration = landscape ? await getMediaDuration(audioPath) : null;
+      if (landscape && (audioDuration < 8 || audioDuration > 100)) {
+        throw new Error("Quality gate: narration scene duration is outside the safe 8-100 second range.");
+      }
       const duration = landscape
-        ? clamp(await getMediaDuration(audioPath), 8, 100)
+        ? audioDuration
         : clamp(Number(section.seconds) || (i === 0 ? 6 : 12), 6, 22);
       const output = path.join(dir, "scene-" + i + ".mp4");
       const drift = i % 2 === 0
         ? "x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)'"
         : "x='iw/2-(iw/zoom/2)+12*sin(on/35)':y='ih/2-(ih/zoom/2)-10*sin(on/48)'";
-      const filter = "[0:v]scale=" + W + ":" + H + ":force_original_aspect_ratio=increase,crop=" + W + ":" + H +
+      const filter = "[0:v]scale=" + width + ":" + height + ":force_original_aspect_ratio=increase,crop=" + width + ":" + height +
         ",zoompan=z='min(zoom+0.0009,1.18)':" + drift + ":d=1:s=" + width + "x" + height + ":fps=" + FPS +
         ",eq=contrast=1.06:saturation=1.12:brightness=0.01,setsar=1,format=yuv420p[bg];" +
         "[bg][1:v]overlay=0:0:format=auto,fade=t=in:st=0:d=0.45,fade=t=out:st=" + Math.max(0.5, duration - 0.55) + ":d=0.5[v];" +
@@ -240,7 +244,9 @@ async function createCinematicVideo(plan) {
     const quality = await validateVideo(finalFile, landscape ? { min: 510, max: 690 } : null);
     return {
       dir, file: finalFile, hasNarration: true, voice: "fa-IR-FaridNeural",
-      visualStyle: "Vertical documentary edit with distinct Commons photos, cinematic camera motion, color grading, Persian title cards, narration normalization and fades",
+      visualStyle: landscape
+        ? "16:9 horizontal documentary with distinct Wikimedia Commons visuals, cinematic camera motion, Persian title cards, normalized narration and fades"
+        : "Vertical documentary edit with distinct Commons photos, cinematic camera motion, color grading, Persian title cards, narration normalization and fades",
       quality, credits
     };
   } catch (error) {
