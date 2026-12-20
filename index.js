@@ -54,7 +54,7 @@ app.get("/auth/google", (_req, res) => {
     access_type: "offline",
     prompt: "consent",
     state: pendingState,
-    scope: ["https://www.googleapis.com/auth/youtube"]
+    scope: ["https://www.googleapis.com/auth/youtube.upload", "https://www.googleapis.com/auth/youtube.readonly"]
   });
   res.redirect(url);
 });
