@@ -25,9 +25,11 @@ try {
   console.warn("Persistent volume unavailable; using local development storage.");
 }
 const stateFile = persistentPath.join(dataDir, "bot-state.json");
-const tokenEncryptionKey = process.env.GOOGLE_CLIENT_SECRET
-  ? crypto.scryptSync(process.env.GOOGLE_CLIENT_SECRET, "youtube-smart-bot-token-v1", 32)
-  : null;
+const tokenEncryptionKey = process.env.TOKEN_ENCRYPTION_KEY
+  ? crypto.createHash("sha256").update(process.env.TOKEN_ENCRYPTION_KEY).digest()
+  : (process.env.GOOGLE_CLIENT_SECRET
+    ? crypto.scryptSync(process.env.GOOGLE_CLIENT_SECRET, "youtube-smart-bot-token-v1", 32)
+    : null);
 
 function encryptTokens(tokens) {
   if (!tokenEncryptionKey) return null;
