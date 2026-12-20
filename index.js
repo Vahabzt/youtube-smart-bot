@@ -657,10 +657,18 @@ app.get("/api/trends", (_req, res) => {
   });
 });
 async function uploadOneTrendingOriginalShort() {
-  if (!autoUploadAuthorized || !savedTokens) return { uploaded: false, reason: "upload_not_authorized_or_google_disconnected" };
+  if (!autoUploadAuthorized || !savedTokens) {
+    console.log("Private trending Short skipped:", autoUploadAuthorized ? "Google account disconnected" : "private upload approval not stored");
+    return { uploaded: false, reason: "upload_not_authorized_or_google_disconnected" };
+  }
   const day = new Date().toISOString().slice(0, 10).replace(/-/g, "");
   const requestId = "trending-original-" + day;
-  if (uploadRequests[requestId]) return { uploaded: false, reason: "already_attempted_today" };
+  const previous = uploadRequests[requestId];
+  if (previous) {
+    console.log("Private trending Short already attempted today:", previous.status, previous.response?.videoId || "");
+    if (previous.status === "uploaded_private") return { uploaded: true, ...(previous.response || {}) };
+    return { uploaded: false, reason: "already_attempted_today", previousStatus: previous.status };
+  }
   const candidate = trendClips.find(item => item.status === "rights_check_required" && item.trendTerm);
   const trendTerm = candidate?.trendTerm || "تنگه هرمز";
   const topic = candidate
