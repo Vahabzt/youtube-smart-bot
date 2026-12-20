@@ -653,12 +653,65 @@ app.get("/api/trends", (_req, res) => {
     publishingPolicy: "YouTube third-party videos are never downloaded. Only Commons files with CC0, Public Domain or CC BY licenses are eligible for private upload with attribution."
   });
 });
+async function uploadOneTrendingOriginalShort() {
+  if (!autoUploadAuthorized || !savedTokens) return { uploaded: false, reason: "upload_not_authorized_or_google_disconnected" };
+  const day = new Date().toISOString().slice(0, 10).replace(/-/g, "");
+  const requestId = "trending-original-" + day;
+  if (uploadRequests[requestId]) return { uploaded: false, reason: "already_attempted_today" };
+  const candidate = trendClips.find(item => item.status === "rights_check_required" && item.trendTerm);
+  const trendTerm = candidate?.trendTerm || "تنگه هرمز";
+  const topic = candidate
+    ? "ماجرای " + trendTerm + "؛ واقعیت چیست؟"
+    : "تنگه هرمز چرا برای اقتصاد جهان حیاتی است؟";
+  let generated;
+  uploadRequests[requestId] = { status: "in_progress", topic, startedAt: new Date().toISOString() };
+  persistState();
+  try {
+    const research = await researchTopic(topic);
+    const script = await buildProfessionalVideoScript(topic, research);
+    if (!script || !research?.url) throw new Error("No reliable research source found.");
+    generated = await createCinematicVideo({ category: "موضوع داغ روز", topic, research, script });
+    const creditLines = (generated.credits || []).map(item => [item.title, item.artist, item.license, item.source].filter(Boolean).join(" — "));
+    const title = (topic + " | دانستنی‌های ایران #Shorts").slice(0, 100);
+    const description = (script.map(part => part.text).join("\\n\\n") + "\\n\\nمنبع پژوهش: " + research.url +
+      (creditLines.length ? "\\n\\nاعتبار تصاویر:\\n" + creditLines.join("\\n") : "") +
+      "\\n\\nاین ویدیو محتوای مستقل آموزشی درباره موضوع داغ روز است؛ بازنشر کلیپ دیگران نیست.\\n#دانستنی_های_ایران #Shorts").slice(0, 5000);
+    const youtube = getYouTube();
+    const uploaded = await youtube.videos.insert({
+      part: ["snippet", "status"],
+      requestBody: {
+        snippet: { title, description, categoryId: "27", defaultLanguage: "fa", defaultAudioLanguage: "fa", tags: ["دانستنی‌های ایران", "موضوع داغ", "ایران", "Shorts"] },
+        status: { privacyStatus: "private", selfDeclaredMadeForKids: false }
+      },
+      media: { body: fs.createReadStream(generated.file), mimeType: "video/mp4" },
+      notifySubscribers: false
+    });
+    const response = {
+      status: "uploaded_private", videoId: uploaded.data.id, title,
+      privacyStatus: uploaded.data.status?.privacyStatus || "private",
+      url: uploaded.data.id ? "https://www.youtube.com/watch?v=" + uploaded.data.id : null
+    };
+    uploadRequests[requestId] = { status: "uploaded_private", topic, response, finishedAt: new Date().toISOString() };
+    persistState();
+    console.log("Private trending original Short uploaded:", uploaded.data.id, title);
+    return { uploaded: true, ...response };
+  } catch (error) {
+    uploadRequests[requestId] = { status: "failed", topic, finishedAt: new Date().toISOString(), reason: String(error.message || "upload failed").slice(0, 250) };
+    persistState();
+    console.warn("Private trending Short upload failed:", error.message);
+    return { uploaded: false, reason: "upload_failed" };
+  } finally {
+    if (generated?.dir) await fs.promises.rm(generated.dir, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
 function startTopicScheduler() {
   const intervalMs = 2 * 60 * 60 * 1000;
   const check = async () => {
     const last = lastScheduledTopicAt ? Date.parse(lastScheduledTopicAt) : 0;
     if (!last || Date.now() - last >= intervalMs) await addScheduledTopic();
     await scanTrendingClips();
+    await uploadOneTrendingOriginalShort();
     await scanGrowthOpportunities(false);
     const lastOpenScan = trendClips.find(item => item.source === "Wikimedia Commons")?.discoveredAt;
     if (!lastOpenScan || Date.now() - Date.parse(lastOpenScan) >= intervalMs) await scanOpenLicensedVideos();
