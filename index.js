@@ -314,16 +314,14 @@ const path = require("path");
 const { promisify } = require("util");
 const { execFile } = require("child_process");
 const runFile = promisify(execFile);
-const sharp = require("sharp");
+const { createCanvas, GlobalFonts } = require("@napi-rs/canvas");
 const ffmpegPath = require("ffmpeg-static");
 
 function xmlEscape(value) {
   return String(value || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 }
 async function ensurePersianFont() {
-  const fontDir = path.join(os.homedir(), ".local", "share", "fonts");
-  const fontPath = path.join(fontDir, "NotoNaskhArabic.ttf");
-  await fs.promises.mkdir(fontDir, { recursive: true });
+  const fontPath = path.join(os.tmpdir(), "NotoNaskhArabic.ttf");
   try {
     await fs.promises.access(fontPath);
   } catch (_) {
@@ -332,22 +330,55 @@ async function ensurePersianFont() {
     if (!response.ok) throw new Error("Persian font download failed: HTTP " + response.status);
     await fs.promises.writeFile(fontPath, Buffer.from(await response.arrayBuffer()));
   }
-  await runFile("fc-cache", ["-f", fontDir], { timeout: 20000 });
+  if (!GlobalFonts.registerFromPath(fontPath, "Noto Naskh Arabic")) {
+    throw new Error("Persian font could not be registered.");
+  }
 }
-function makeSlideSvg(heading, body, index, total, source) {
-  const lines = [];
+function makeSlideImage(heading, body, index, total, source) {
+  const canvas = createCanvas(1080, 1920);
+  const ctx = canvas.getContext("2d");
+  const gradient = ctx.createLinearGradient(0, 0, 1080, 1920);
+  gradient.addColorStop(0, "#102b46");
+  gradient.addColorStop(1, "#176b70");
+  ctx.fillStyle = gradient;
+  ctx.fillRect(0, 0, 1080, 1920);
+  ctx.fillStyle = "rgba(255,255,255,0.06)";
+  ctx.beginPath(); ctx.arc(890, 240, 260, 0, Math.PI * 2); ctx.fill();
+  ctx.beginPath(); ctx.arc(120, 1650, 360, 0, Math.PI * 2); ctx.fill();
+
+  ctx.direction = "rtl";
+  ctx.textAlign = "right";
+  ctx.textBaseline = "alphabetic";
+  ctx.fillStyle = "#b9e8dd";
+  ctx.font = '42px "Noto Naskh Arabic"';
+  ctx.fillText("دانستنی‌های ایران", 900, 190);
+
+  ctx.fillStyle = "#ffd166";
+  ctx.font = 'bold 62px "Noto Naskh Arabic"';
+  ctx.fillText(String(heading || ""), 900, 340, 820);
+
+  ctx.fillStyle = "#ffffff";
+  ctx.font = '46px "Noto Naskh Arabic"';
   const words = String(body || "").split(/\s+/);
+  const lines = [];
   let line = "";
   for (const word of words) {
-    if ((line + " " + word).trim().length > 27 && line) { lines.push(line); line = word; }
-    else line = (line + " " + word).trim();
+    const candidate = line ? line + " " + word : word;
+    if (ctx.measureText(candidate).width > 820 && line) {
+      lines.push(line);
+      line = word;
+    } else line = candidate;
   }
   if (line) lines.push(line);
-  const visible = lines.slice(0, 5);
-  const bodySvg = visible.map((item, n) =>
-    '<text x="900" y="' + (470 + n * 82) + '" text-anchor="end" font-size="43" font-family="Noto Naskh Arabic" direction="rtl" unicode-bidi="plaintext" fill="#ffffff">' + xmlEscape(item) + '</text>'
-  ).join("");
-  return '<svg width="1080" height="1920" xmlns="http://www.w3.org/2000/svg"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#102b46"/><stop offset="1" stop-color="#176b70"/></linearGradient></defs><rect width="1080" height="1920" fill="url(#g)"/><circle cx="890" cy="240" r="260" fill="#ffffff" opacity=".06"/><circle cx="120" cy="1650" r="360" fill="#ffffff" opacity=".05"/><text x="900" y="190" text-anchor="end" font-size="42" font-family="Noto Naskh Arabic" direction="rtl" unicode-bidi="plaintext" fill="#b9e8dd">دانستنی‌های ایران</text><text x="900" y="340" text-anchor="end" font-size="58" font-family="Noto Naskh Arabic" direction="rtl" unicode-bidi="plaintext" font-weight="bold" fill="#ffd166">' + xmlEscape(heading) + '</text>' + bodySvg + '<text x="900" y="1740" text-anchor="end" font-size="30" font-family="Noto Naskh Arabic" direction="rtl" unicode-bidi="plaintext" fill="#d7e8ef">وهاب طرهان | ربات هوشمند</text><text x="900" y="1820" text-anchor="end" font-size="24" font-family="Noto Naskh Arabic" direction="rtl" unicode-bidi="plaintext" fill="#b9d1d9">' + (index + 1) + ' / ' + total + (source ? '  •  منبع: ویکی‌پدیا' : '') + '</text></svg>';
+  lines.slice(0, 6).forEach((item, n) => ctx.fillText(item, 900, 480 + n * 100, 820));
+
+  ctx.fillStyle = "#d7e8ef";
+  ctx.font = '32px "Noto Naskh Arabic"';
+  ctx.fillText("وهاب طرهان | ربات هوشمند", 900, 1740);
+  ctx.fillStyle = "#b9d1d9";
+  ctx.font = '26px "Noto Naskh Arabic"';
+  ctx.fillText((index + 1) + " / " + total + (source ? "  •  منبع: ویکی‌پدیا" : ""), 900, 1820);
+  return canvas.toBuffer("image/jpeg", 88);
 }
 async function createShortVideo(plan) {
   await ensurePersianFont();
@@ -375,8 +406,8 @@ async function createShortVideo(plan) {
     const slides = [];
     for (let n = 0; n < sections.length; n++) {
       const slidePath = path.join(dir, "slide" + n + ".jpg");
-      const svg = makeSlideSvg(n === 0 ? plan.topic : sections[n].section, sections[n].text, n, sections.length, plan.research?.url);
-      await sharp(Buffer.from(svg)).jpeg({ quality: 88 }).toFile(slidePath);
+      const imageBuffer = makeSlideImage(n === 0 ? plan.topic : sections[n].section, sections[n].text, n, sections.length, plan.research?.url);
+      await fs.promises.writeFile(slidePath, imageBuffer);
       slides.push(slidePath);
     }
     const duration = Math.max(12, sections.reduce((sum, s) => sum + Number(s.seconds || 10), 0));
