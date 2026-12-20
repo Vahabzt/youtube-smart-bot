@@ -316,7 +316,6 @@ const { execFile } = require("child_process");
 const runFile = promisify(execFile);
 const sharp = require("sharp");
 const ffmpegPath = require("ffmpeg-static");
-const googleTts = require("google-tts-api");
 
 function xmlEscape(value) {
   return String(value || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
@@ -343,8 +342,10 @@ async function createShortVideo(plan) {
     const audioParts = [];
     for (const section of sections) {
       const textPart = String(section.text || "").slice(0, 190);
-      const result = await googleTts.getAudioBase64(textPart, { lang: "fa", slow: false, host: "https://translate.google.com" });
-      audioParts.push(Buffer.from(result.audioContent, "base64"));
+      const ttsUrl = "https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl=fa&ttsspeed=1&q=" + encodeURIComponent(textPart);
+      const ttsResponse = await fetch(ttsUrl, { headers: { "User-Agent": "Mozilla/5.0" } });
+      if (!ttsResponse.ok) throw new Error("Persian voice service returned HTTP " + ttsResponse.status);
+      audioParts.push(Buffer.from(await ttsResponse.arrayBuffer()));
     }
     const audioPath = path.join(dir, "voice.mp3");
     await fs.promises.writeFile(audioPath, Buffer.concat(audioParts));
