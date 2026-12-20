@@ -449,7 +449,7 @@ async function createShortVideo(plan) {
     args.push("-filter_complex", filter + ";" + audioInputs + ";" + audioConcat,
       "-map", "[outv]", "-map", "[aout]", "-t", String(duration),
       "-r", "30", "-c:v", "libx264", "-preset", "veryfast", "-crf", "24",
-      "-c:a", "aac", "-b:a", "128k", "-af", "apad");
+      "-c:a", "aac", "-b:a", "128k");
     args.push("-movflags", "+faststart", path.join(dir, "short.mp4"));
     await runFile(ffmpegPath, args, { timeout: 120000, maxBuffer: 1024 * 1024 * 4 });
     return { dir, file: path.join(dir, "short.mp4"), hasNarration: true, voice: "Persian AI voice" };
