@@ -587,7 +587,7 @@ async function buildProfessionalVideoScript(topic, research) {
         model: "openai/gpt-oss-120b", temperature: 0.65, max_completion_tokens: 1800,
         messages: [
           { role: "system", content: "تو نویسنده و کارگردان حرفه‌ای ویدیوهای مستند کوتاه فارسی برای کانال دانستنی‌های ایران هستی. فقط JSON معتبر برگردان، بدون markdown. متن‌ها گفتاری، جذاب و دقیق باشند و هیچ واقعیتی خارج از منبع پژوهش اختراع نکن. دقیقاً 4 بخش به ترتیب قلاب، زمینه، کشف اصلی، پایان بساز. هر بخش دارای section و seconds و text باشد. مجموع زمان حدود 45 تا 55 ثانیه و هر بخش 8 تا 16 ثانیه باشد. پایان دعوت کوتاه به دنبال‌کردن کانال داشته باشد." },
-          { role: "user", content: "موضوع: " + topic + "\nمنبع پژوهش: " + research.extract.slice(0, 5000) + "\nساختار JSON: {\\"sections\\":[{\\"section\\":\\"قلاب\\",\\"seconds\\":10,\\"text\\":\\"متن\\\"}]}" }
+          { role: "user", content: "موضوع: " + topic + "\nمنبع پژوهش: " + research.extract.slice(0, 5000) + "\nساختار JSON شامل کلید sections و چهار شیء با کلیدهای section، seconds و text باشد." }
         ]
       }),
       signal: AbortSignal.timeout(25000)
