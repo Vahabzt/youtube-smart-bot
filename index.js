@@ -64,7 +64,8 @@ function loadPersistentState() {
       pendingState: typeof saved.pendingState === "string" ? saved.pendingState : null,
       recentTopics: Array.isArray(saved.recentTopics) ? saved.recentTopics.slice(0, 20) : [],
       uploadRequests: saved.uploadRequests && typeof saved.uploadRequests === "object" ? saved.uploadRequests : {},
-      autoUploadAuthorized: saved.autoUploadAuthorized === true
+      autoUploadAuthorized: saved.autoUploadAuthorized === true,
+      chatHistory: Array.isArray(saved.chatHistory) ? saved.chatHistory.slice(-40) : []
     };
   } catch (error) {
     if (error.code !== "ENOENT") console.warn("Persistent state could not be loaded:", error.message);
@@ -100,7 +101,8 @@ function persistState() {
     pendingState,
     recentTopics: typeof recentTopics !== "undefined" ? recentTopics.slice(0, 20) : persistentState.recentTopics,
     uploadRequests: typeof uploadRequests !== "undefined" ? uploadRequests : (persistentState.uploadRequests || {}),
-    autoUploadAuthorized
+    autoUploadAuthorized,
+    chatHistory: chatHistory.slice(-40)
   };
   const temporary = stateFile + ".tmp";
   persistentFs.writeFileSync(temporary, JSON.stringify(state), { mode: 0o600 });
@@ -119,17 +121,25 @@ function getYouTube() {
 }
 
 app.get("/", (_req, res) => {
-  res.type("html").send(`
-    <h1>YouTube Smart Bot</h1>
-    <p>Service is running.</p>
-    <ul>
-      <li><a href="/auth/google">Connect Google / YouTube</a></li>
-      <li><a href="/channel">Channel information</a></li>
-      <li><a href="/videos">Recent uploads (private OAuth)</a></li>
-      <li><a href="/public-feed">Public channel feed (no Google login)</a></li>
-      <li><a href="/health">Health check</a></li>
-    </ul>
-  `);
+  res.type("html").send(`<!doctype html>
+<html lang="fa" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#101827"><title>ربات هوشمند | دانستنی‌های ایران</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#0b1220;color:#eef3fb;font-family:Tahoma,Arial,sans-serif;min-height:100vh}
+.wrap{max-width:900px;margin:auto;padding:18px}.top{display:flex;align-items:center;gap:12px;padding:14px 4px 20px}.logo{width:46px;height:46px;border-radius:15px;background:linear-gradient(135deg,#d9a441,#f4d28c);display:grid;place-items:center;color:#182235;font-size:23px;font-weight:bold}.brand{font-size:19px;font-weight:700}.sub{color:#91a0b7;font-size:12px;margin-top:5px}
+.panel{border:1px solid #263449;background:#111c2d;border-radius:20px;overflow:hidden;box-shadow:0 18px 60px #0005}.bar{padding:14px 18px;border-bottom:1px solid #263449;display:flex;justify-content:space-between;align-items:center}.online{color:#68d6a0;font-size:12px}.chat{height:min(62vh,620px);min-height:360px;overflow:auto;padding:18px;display:flex;flex-direction:column;gap:12px}.msg{max-width:88%;padding:12px 14px;border-radius:16px;line-height:1.9;white-space:pre-wrap;font-size:14px}.bot{align-self:flex-start;background:#1c2a40;border:1px solid #2b3c55}.user{align-self:flex-end;background:#9c742c;color:#fff}.time{font-size:10px;opacity:.65;margin-top:4px}.quick{display:flex;gap:8px;overflow:auto;padding:0 14px 14px}.quick button{white-space:nowrap;background:#1a2940;color:#dce7f5;border:1px solid #30445f;border-radius:22px;padding:9px 13px}.compose{display:flex;gap:9px;padding:14px;border-top:1px solid #263449;background:#0e1828}.compose input{min-width:0;flex:1;background:#17243a;border:1px solid #344761;color:white;border-radius:14px;padding:14px;font-size:14px;outline:none}.compose button{border:0;background:#d6a746;color:#152033;font-weight:bold;border-radius:14px;padding:0 20px}.links{display:flex;gap:14px;flex-wrap:wrap;padding:14px 4px}.links a{color:#b8c9df;text-decoration:none;font-size:12px}.hint{color:#8192aa;font-size:11px;padding:0 18px 14px;line-height:1.8}@media(max-width:500px){.wrap{padding:10px}.chat{height:58vh;min-height:330px}.msg{max-width:94%}.compose button{padding:0 15px}}
+</style></head><body><main class="wrap"><header class="top"><div class="logo">د</div><div><div class="brand">ربات هوشمند</div><div class="sub">دستیار کانال دانستنی‌های ایران</div></div></header>
+<section class="panel"><div class="bar"><strong>گفت‌وگو با ربات</strong><span class="online">● سامانه آنلاین</span></div><div id="chat" class="chat" aria-live="polite"></div>
+<div class="quick"><button data-cmd="وضعیت ربات">وضعیت ربات</button><button data-cmd="موضوع جدید پیشنهاد بده">موضوع جدید</button><button data-cmd="برنامه محتوایی بساز">برنامه محتوا</button><button data-cmd="ویدیوهای اخیر کانال">ویدیوهای کانال</button><button data-cmd="راهنما">راهنما</button></div>
+<form id="form" class="compose"><input id="message" maxlength="1000" autocomplete="off" placeholder="دستور خود را بنویسید…" required><button id="send" type="submit">ارسال</button></form>
+<div class="hint">فرمان‌های این نسخه: وضعیت، اطلاعات کانال، ویدیوهای اخیر، پیشنهاد موضوع و برنامه محتوایی. دستور انتشار عمومی یا آپلود خودکار از این صفحه اجرا نمی‌شود.</div></section>
+<nav class="links"><a href="/channel">اطلاعات کانال</a><a href="/videos">ویدیوهای اخیر</a><a href="/health">سلامت ربات</a><a href="/auth/google">اتصال گوگل</a></nav></main>
+<script>
+const chat=document.getElementById('chat'),form=document.getElementById('form'),input=document.getElementById('message'),send=document.getElementById('send');
+function add(m){const d=document.createElement('div');d.className='msg '+(m.role==='user'?'user':'bot');const t=document.createElement('div');t.textContent=m.text;d.appendChild(t);chat.appendChild(d);chat.scrollTop=chat.scrollHeight}
+async function history(){try{const r=await fetch('/api/chat/history');const j=await r.json();(j.messages||[]).forEach(add)}catch(e){}if(!chat.children.length)add({role:'assistant',text:'سلام! من دستیار ربات هوشمند هستم. دستور خود را بنویسید؛ مثلاً «وضعیت ربات» یا «یک موضوع جدید پیشنهاد بده».'})}
+async function ask(text){add({role:'user',text});input.value='';send.disabled=true;send.textContent='…';try{const r=await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({message:text})});const j=await r.json();add({role:'assistant',text:j.reply||j.error||'پاسخی دریافت نشد.'});if(j.actionUrl){const a=document.createElement('a');a.href=j.actionUrl;a.textContent='باز کردن خروجی';a.style.color='#f1c76e';a.style.padding='0 18px';chat.appendChild(a)}}catch(e){add({role:'assistant',text:'ارتباط با سرور برقرار نشد. دوباره تلاش کنید.'})}finally{send.disabled=false;send.textContent='ارسال';input.focus()}}
+form.addEventListener('submit',e=>{e.preventDefault();const v=input.value.trim();if(v)ask(v)});document.querySelectorAll('[data-cmd]').forEach(b=>b.addEventListener('click',()=>ask(b.dataset.cmd)));history();
+</script></body></html>`);
 });
 
 app.get("/health", (_req, res) => {
@@ -268,6 +278,7 @@ const topicPool = [
 ];
 const recentTopics = persistentState.recentTopics;
 const uploadRequests = persistentState.uploadRequests || {};
+const chatHistory = persistentState.chatHistory || [];
 async function researchTopic(topic) {
   const headers = { "User-Agent": "YouTubeSmartBot/1.0 (educational channel; contact: support@example.com)" };
   const searchTerm = String(topic).replace(/[؟?]/g, "").trim();
@@ -657,6 +668,66 @@ app.post("/api/publish", async (req, res) => {
   } finally {
     if (generated?.dir) await fs.promises.rm(generated.dir, { recursive: true, force: true }).catch(() => {});
   }
+});
+
+// In-app command chat. Only read-only account actions and content planning are exposed here.
+app.get("/api/chat/history", (_req, res) => {
+  res.json({ messages: chatHistory.slice(-40) });
+});
+app.post("/api/chat", async (req, res) => {
+  const message = String(req.body?.message || "").trim().slice(0, 1000);
+  if (!message) return res.status(400).json({ error: "پیام خالی است." });
+  const normalized = message.toLowerCase();
+  let reply = "";
+  let actionUrl = null;
+  try {
+    if (/راهنما|کمک|چه کار|دستور/.test(normalized)) {
+      reply = "می‌توانی این دستورها را بنویسی:\\n• وضعیت ربات\\n• اطلاعات کانال\\n• ویدیوهای اخیر کانال\\n• موضوع جدید پیشنهاد بده\\n• برنامه محتوایی بساز\\n\\nانتشار عمومی و آپلود از این چت عمداً قفل است تا بدون تأیید تو ویدیویی منتشر نشود.";
+    } else if (/وضعیت|آنلاین|سلامت/.test(normalized)) {
+      reply = "وضعیت ربات: آنلاین\\nاتصال گوگل: " + (savedTokens ? "متصل" : "متصل نیست") + "\\nذخیره‌سازی پایدار: فعال\\nتأیید انتشار عمومی: لازم است.";
+    } else if (/اطلاعات کانال|کانال من|مشخصات کانال/.test(normalized)) {
+      const yt = getYouTube();
+      const result = await yt.channels.list({ part: ["snippet", "statistics"], mine: true });
+      const c = result.data.items?.[0];
+      if (!c) reply = "کانال متصل‌شده پیدا نشد.";
+      else reply = "کانال متصل است: " + c.snippet.title + "\\nشناسه: " + c.id + "\\nتعداد ویدیوها: " + (c.statistics?.videoCount || "نامشخص") + "\\nبازدید کل: " + (c.statistics?.viewCount || "نامشخص");
+    } else if (/ویدیو|آپلودها|بارگذاری/.test(normalized)) {
+      const yt = getYouTube();
+      const ch = await yt.channels.list({ part: ["contentDetails"], mine: true });
+      const playlistId = ch.data.items?.[0]?.contentDetails?.relatedPlaylists?.uploads;
+      if (!playlistId) reply = "فهرست ویدیوهای کانال پیدا نشد.";
+      else {
+        const result = await yt.playlistItems.list({ part: ["snippet","contentDetails"], playlistId, maxResults: 5 });
+        const items = result.data.items || [];
+        reply = items.length ? "آخرین ویدیوهای کانال:\\n" + items.map((v,i)=>(i+1)+". "+v.snippet.title).join("\\n") : "هنوز ویدیویی در فهرست کانال نیست.";
+        actionUrl = "/videos";
+      }
+    } else if (/موضوع|ایده/.test(normalized)) {
+      const picked = chooseTopic();
+      const research = await researchTopic(picked.topic);
+      reply = "موضوع پیشنهادی: " + picked.topic + "\\nدسته: " + picked.category + (research?.url ? "\\nمنبع پژوهش: " + research.url : "\\nبرای این موضوع منبع خودکار پیدا نشد؛ قبل از ساخت باید بررسی شود.");
+    } else if (/برنامه|متن|سناریو|اسکریپت/.test(normalized)) {
+      const picked = chooseTopic();
+      const research = await researchTopic(picked.topic);
+      const script = buildShortScript(picked.topic, research);
+      reply = script ? "برنامه محتوایی آماده بازبینی است.\\nموضوع: " + picked.topic + "\\n\\n" + script.map(x=>x.section + ": " + x.text).join("\\n\\n") + "\\n\\nمنبع: " + research.url : "برای موضوع انتخاب‌شده منبع پژوهشی قابل اتکا پیدا نشد؛ متن ساخته یا منتشر نشد.";
+    } else if (/بساز|تولید کن|ویدیو/.test(normalized)) {
+      reply = "برای ساخت فایل ویدیویی از مسیر تولید ویدیو استفاده کن. این نسخه چت هنوز تولید ویدیو را مستقیماً اجرا نمی‌کند؛ هیچ ویدیویی بدون بررسی کیفیت به کانال فرستاده نمی‌شود.";
+      actionUrl = "/api/video";
+    } else if (/منتشر|عمومی|آپلود کن/.test(normalized)) {
+      reply = "برای امنیت کانال، دستور انتشار از چت عمومی اجرا نمی‌شود. ابتدا باید ویدیو را بررسی کنی و انتشار را جداگانه و صریح تأیید کنی.";
+    } else {
+      reply = "پیامت دریافت شد. برای اجرای مطمئن، لطفاً دستور را مشخص‌تر بنویس؛ مثلاً «وضعیت ربات»، «اطلاعات کانال»، «موضوع جدید پیشنهاد بده» یا «برنامه محتوایی بساز».";
+    }
+  } catch (error) {
+    console.error("In-app chat command failed:", error.message);
+    reply = savedTokens ? "اجرای این دستور ناموفق بود. اتصال یا دسترسی کانال را بررسی می‌کنم." : "ابتدا حساب گوگل را از بخش اتصال گوگل متصل کن.";
+  }
+  chatHistory.push({ role: "user", text: message, at: new Date().toISOString() });
+  chatHistory.push({ role: "assistant", text: reply, at: new Date().toISOString() });
+  if (chatHistory.length > 40) chatHistory.splice(0, chatHistory.length - 40);
+  try { persistState(); } catch (error) { console.error("Chat history persistence failed:", error.message); }
+  res.json({ reply, actionUrl });
 });
 
 // Create the state file immediately so storage readiness is visible after startup.
