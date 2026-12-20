@@ -706,7 +706,7 @@ async function uploadOneOpenLicensedVideo() {
         timeout: 180000,
         maxBuffer: 4 * 1024 * 1024
       });
-      const durationMatch = String(decoded.stderr || "").match(/Duration:\\s*(\\d+):(\\d+):(\\d+(?:\\.\\d+)?)/);
+      const durationMatch = String(decoded.stderr || "").match(/Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)/);
       if (!durationMatch) throw new Error("Could not read the source video's duration.");
       mediaDurationSeconds = Number(durationMatch[1]) * 3600 + Number(durationMatch[2]) * 60 + Number(durationMatch[3]);
       if (mediaDurationSeconds < 480 || mediaDurationSeconds > 720) {
