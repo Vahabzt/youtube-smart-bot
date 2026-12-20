@@ -27,7 +27,7 @@ function allowRequest(req, res, scope, maxRequests, windowMs, globalMax = null) 
   }
   if (requestRateLimits.size > 5000) {
     for (const [key, values] of requestRateLimits) {
-      if (!values.some(time => now - time < windowMs)) requestRateLimits.delete(key);
+      if (!values.some(time => now - time < 24 * 60 * 60 * 1000)) requestRateLimits.delete(key);
     }
   }
   return true;
