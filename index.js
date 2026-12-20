@@ -763,7 +763,10 @@ app.post("/api/chat", async (req, res) => {
   let reply = "";
   let actionUrl = null;
   try {
-    if (/جذب (?:ممبر|فالوور|دنبال.?کننده)|رشد کانال|مخاطب بیشتر|جامعه بزرگ/.test(normalized)) {\n      reply = "مرکز رشد کانال آماده است. برنامه جذب مخاطب واقعی، ایده‌های وایرال‌پذیر و تقویم انتشار را از اینجا بساز. از فالوور جعلی و اسپم استفاده نمی‌کنیم.";\n      actionUrl = "/growth";\n    } else if (/ویدیو|کلیپ|انیمیشن/.test(normalized) && /بساز|تولید|درست کن|آماده کن|ساخت/.test(normalized)) {
+    if (/جذب (?:ممبر|فالوور|دنبال.?کننده)|رشد کانال|مخاطب بیشتر|جامعه بزرگ/.test(normalized)) {
+      reply = "مرکز رشد کانال آماده است. برنامه جذب مخاطب واقعی، ایده‌های وایرال‌پذیر و تقویم انتشار را از اینجا بساز. از فالوور جعلی و اسپم استفاده نمی‌کنیم.";
+      actionUrl = "/growth";
+    } else if (/ویدیو|کلیپ|انیمیشن/.test(normalized) && /بساز|تولید|درست کن|آماده کن|ساخت/.test(normalized)) {
       const topicMatch = message.match(/(?:درباره|راجع به|در مورد|از موضوع)\s+(.+)/i);
       const requestedTopic = topicMatch ? topicMatch[1].replace(/[.!؟?]+$/, "").trim().slice(0, 180) : "";
       const topic = requestedTopic || chooseTopic().topic;
