@@ -7,39 +7,32 @@ const { createCanvas, GlobalFonts, loadImage } = require("@napi-rs/canvas");
 const ffmpeg = require("ffmpeg-static");
 const run = promisify(execFile);
 
-const W = 720, H = 1280;
-const UA = "YouTubeSmartBot/2.0 (educational video; Wikimedia Commons media attribution included)";
+const W = 720, H = 1280, FPS = 30;
+const UA = "YouTubeSmartBot/3.0 (educational video; Wikimedia Commons attribution)";
+const clamp = (n, lo, hi) => Math.max(lo, Math.min(hi, n));
 
-async function commonsImages(topic, title, limit = 3) {
-  const terms = [title, topic].filter(Boolean);
-  for (const term of terms) {
-    try {
-      const url = new URL("https://commons.wikimedia.org/w/api.php");
-      url.search = new URLSearchParams({
-        action: "query", generator: "search", gsrsearch: term, gsrnamespace: "6",
-        gsrlimit: String(limit), prop: "imageinfo", iiprop: "url|extmetadata",
-        iiurlwidth: "1080", format: "json", origin: "*"
-      }).toString();
-      const response = await fetch(url, { headers: { "User-Agent": UA }, signal: AbortSignal.timeout(18000) });
-      if (!response.ok) continue;
-      const data = await response.json();
-      const pages = Object.values(data.query?.pages || {});
-      const found = pages.map(p => {
-        const info = p.imageinfo?.[0] || {};
-        const meta = info.extmetadata || {};
-        const plain = v => String(v?.value || "").replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
-        return {
-          url: info.thumburl || info.url,
-          title: p.title || "",
-          artist: plain(meta.Artist) || "Wikimedia Commons contributor",
-          license: plain(meta.LicenseShortName) || "See source page",
-          source: info.descriptionurl || ""
-        };
-      }).filter(x => x.url && /\.(jpe?g|png|webp)(\?|$)/i.test(x.url));
-      if (found.length) return found.slice(0, limit);
-    } catch (_) {}
-  }
-  return [];
+async function commonsImages(term, limit = 5) {
+  try {
+    const url = new URL("https://commons.wikimedia.org/w/api.php");
+    url.search = new URLSearchParams({
+      action: "query", generator: "search", gsrsearch: term, gsrnamespace: "6",
+      gsrlimit: String(limit), prop: "imageinfo", iiprop: "url|extmetadata",
+      iiurlwidth: "1200", format: "json", origin: "*"
+    }).toString();
+    const response = await fetch(url, { headers: { "User-Agent": UA }, signal: AbortSignal.timeout(20000) });
+    if (!response.ok) return [];
+    const data = await response.json();
+    return Object.values(data.query?.pages || {}).map(p => {
+      const info = p.imageinfo?.[0] || {}, meta = info.extmetadata || {};
+      const plain = v => String(v?.value || "").replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
+      return {
+        url: info.thumburl || info.url, title: p.title || "",
+        artist: plain(meta.Artist) || "Wikimedia Commons contributor",
+        license: plain(meta.LicenseShortName) || "See source page",
+        source: info.descriptionurl || ""
+      };
+    }).filter(x => x.url && /\.(jpe?g|png|webp)(\?|$)/i.test(x.url));
+  } catch (_) { return []; }
 }
 
 async function fetchImage(item, destination) {
@@ -47,8 +40,9 @@ async function fetchImage(item, destination) {
     const response = await fetch(item.url, { headers: { "User-Agent": UA }, signal: AbortSignal.timeout(25000) });
     if (!response.ok) return false;
     const bytes = Buffer.from(await response.arrayBuffer());
-    if (bytes.length < 12000 || bytes.length > 18 * 1024 * 1024) return false;
+    if (bytes.length < 20000 || bytes.length > 22 * 1024 * 1024) return false;
     await fs.promises.writeFile(destination, bytes);
+    await loadImage(destination);
     return true;
   } catch (_) { return false; }
 }
@@ -64,72 +58,95 @@ async function ensureFont() {
   GlobalFonts.registerFromPath(font, "Noto Naskh Arabic");
 }
 
-function makeOverlay(topic, section, index, total, credit) {
-  const c = createCanvas(W, H), x = c.getContext("2d");
-  const shade = x.createLinearGradient(0, 0, 0, H);
-  shade.addColorStop(0, "rgba(4,14,28,0.68)");
-  shade.addColorStop(0.35, "rgba(4,14,28,0.02)");
-  shade.addColorStop(0.58, "rgba(4,14,28,0.04)");
-  shade.addColorStop(1, "rgba(4,14,28,0.88)");
-  x.fillStyle = shade; x.fillRect(0, 0, W, H);
-  x.direction = "rtl"; x.textAlign = "right";
-  x.fillStyle = "#f4d28a"; x.font = 'bold 27px "Noto Naskh Arabic"';
-  x.fillText("دانستنی‌های ایران", W - 44, 72);
-  x.fillStyle = "#ffffff"; x.font = 'bold 49px "Noto Naskh Arabic"';
-  const heading = index === 0 ? topic : section.section;
-  const words = String(heading || "").split(/\s+/); let line = "", y = 175;
+function wrapRtl(ctx, text, maxWidth, font, maxLines = 3) {
+  ctx.font = font;
+  const words = String(text || "").split(/\s+/);
+  const rows = []; let line = "";
   for (const word of words) {
     const next = line ? line + " " + word : word;
-    if (x.measureText(next).width > W - 90 && line) { x.fillText(line, W - 48, y); y += 62; line = word; }
+    if (ctx.measureText(next).width > maxWidth && line) { rows.push(line); line = word; }
     else line = next;
   }
-  if (line) x.fillText(line, W - 48, y);
-  x.fillStyle = "rgba(5,15,28,0.76)";
-  x.beginPath(); x.roundRect(34, H - 365, W - 68, 265, 26); x.fill();
-  x.fillStyle = "#ffffff"; x.font = '36px "Noto Naskh Arabic"';
-  const bodyWords = String(section.text || "").split(/\s+/);
-  let bodyLine = "", rows = [], maxWidth = W - 100;
-  for (const word of bodyWords) {
-    const next = bodyLine ? bodyLine + " " + word : word;
-    if (x.measureText(next).width > maxWidth && bodyLine) { rows.push(bodyLine); bodyLine = word; }
-    else bodyLine = next;
+  if (line) rows.push(line);
+  return rows.slice(0, maxLines);
+}
+
+function makeOverlay(plan, section, index, total, credit) {
+  const canvas = createCanvas(W, H), ctx = canvas.getContext("2d");
+  const shade = ctx.createLinearGradient(0, 0, 0, H);
+  shade.addColorStop(0, "rgba(3,10,20,.78)");
+  shade.addColorStop(.28, "rgba(3,10,20,.05)");
+  shade.addColorStop(.57, "rgba(3,10,20,.08)");
+  shade.addColorStop(1, "rgba(3,10,20,.88)");
+  ctx.fillStyle = shade; ctx.fillRect(0, 0, W, H);
+  ctx.direction = "rtl"; ctx.textAlign = "right";
+  ctx.fillStyle = "#f4d28a"; ctx.font = 'bold 27px "Noto Naskh Arabic"';
+  ctx.fillText("دانستنی‌های ایران", W - 42, 72);
+  ctx.fillStyle = "rgba(244,210,138,.95)";
+  ctx.beginPath(); ctx.roundRect(W - 190, 100, 145, 5, 3); ctx.fill();
+  const heading = index === 0 ? (plan.topic || section.section) : section.section;
+  ctx.fillStyle = "#fff";
+  const headingRows = wrapRtl(ctx, heading, W - 92, 'bold 50px "Noto Naskh Arabic"', 3);
+  headingRows.forEach((row, i) => ctx.fillText(row, W - 48, 188 + i * 64));
+  // Short, readable subtitle card; kept clear of the Shorts UI safe areas.
+  ctx.fillStyle = "rgba(5,13,25,.80)";
+  ctx.beginPath(); ctx.roundRect(34, H - 390, W - 68, 282, 28); ctx.fill();
+  ctx.strokeStyle = "rgba(244,210,138,.72)"; ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.roundRect(34, H - 390, W - 68, 282, 28); ctx.stroke();
+  ctx.fillStyle = "#f4d28a"; ctx.font = 'bold 25px "Noto Naskh Arabic"';
+  ctx.fillText("نکته مهم", W - 58, H - 342);
+  ctx.fillStyle = "#fff";
+  const bodyRows = wrapRtl(ctx, section.text, W - 105, 'bold 34px "Noto Naskh Arabic"', 4);
+  bodyRows.forEach((row, i) => ctx.fillText(row, W - 58, H - 286 + i * 54));
+  // Progress bar and channel identity.
+  ctx.fillStyle = "rgba(255,255,255,.25)"; ctx.fillRect(42, H - 72, W - 84, 5);
+  ctx.fillStyle = "#f4d28a"; ctx.fillRect(42, H - 72, (W - 84) * ((index + 1) / total), 5);
+  ctx.textAlign = "left"; ctx.fillStyle = "rgba(255,255,255,.84)";
+  ctx.font = '17px sans-serif';
+  ctx.fillText(String(index + 1) + " / " + total, 44, H - 34);
+  ctx.textAlign = "right"; ctx.fillStyle = "#f4d28a";
+  ctx.font = 'bold 22px "Noto Naskh Arabic"';
+  ctx.fillText("دانستنی‌های ایران", W - 44, H - 31);
+  if (credit) {
+    ctx.textAlign = "left"; ctx.fillStyle = "rgba(255,255,255,.72)";
+    ctx.font = "13px sans-serif"; ctx.fillText("تصویر: Wikimedia Commons", 44, 112);
   }
-  if (bodyLine) rows.push(bodyLine);
-  rows.slice(0, 4).forEach((row, i) => x.fillText(row, W - 55, H - 300 + i * 55));
-  // Subtle, persistent channel watermark in the lower-right corner.
-  x.fillStyle = "rgba(4,14,28,0.58)";
-  x.beginPath(); x.roundRect(W - 270, H - 78, 226, 48, 14); x.fill();
-  x.fillStyle = "#f4d28a"; x.font = 'bold 23px "Noto Naskh Arabic"';
-  x.fillText("دانستنی‌های ایران", W - 58, H - 45);
-  x.textAlign = "left"; x.fillStyle = "rgba(255,255,255,0.78)";
-  x.font = '16px sans-serif'; x.fillText((index + 1) + " / " + total + (credit ? "  •  " + credit.slice(0, 48) : ""), 44, H - 35);
-  return c.toBuffer("image/png");
+  return canvas.toBuffer("image/png");
+}
+
+async function validateVideo(file) {
+  const stat = await fs.promises.stat(file);
+  if (stat.size < 180000) throw new Error("Quality gate: rendered video is unexpectedly small.");
+  await run(ffmpeg, ["-v", "error", "-i", file, "-f", "null", "-"], { timeout: 90000, maxBuffer: 2 * 1024 * 1024 });
+  return { bytes: stat.size, decoded: true };
 }
 
 async function createCinematicVideo(plan) {
   await ensureFont();
   const dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), "yt-cinematic-"));
   try {
-    const sections = plan.script || [];
-    if (!sections.length) throw new Error("No narration sections supplied");
-    const media = await commonsImages(plan.topic, plan.research?.title, Math.min(4, sections.length));
-    const segments = [];
-    const credits = [];
+    const sections = (plan.script || []).filter(s => String(s.text || "").trim());
+    if (sections.length < 3) throw new Error("Quality gate: a complete 3-part script is required.");
+    const segments = [], credits = [], used = new Set();
     for (let i = 0; i < sections.length; i++) {
       const section = sections[i];
+      const searchTerm = [plan.topic, section.section].filter(Boolean).join(" ");
+      let candidates = await commonsImages(searchTerm, 6);
+      if (candidates.length < 1) candidates = await commonsImages(plan.topic, 6);
+      const item = candidates.find(x => x.url && !used.has(x.url));
+      if (!item) throw new Error("Quality gate: no distinct, relevant licensed visual found for scene " + (i + 1));
+      used.add(item.url);
+      const imagePath = path.join(dir, "scene-" + i + ".jpg");
+      if (!await fetchImage(item, imagePath)) throw new Error("Could not download a valid visual for scene " + (i + 1));
+      credits.push(item);
+
       const audioPath = path.join(dir, "voice-" + i + ".mp3");
-      const narrationText = String(section.text || "").slice(0, 450);
+      const narrationText = String(section.text).slice(0, 900);
       let voice;
-      // Fish Audio's free S3 Pro endpoint is preferred when the user has configured
-      // a free-tier key. Explicitly pin the free model; never fall back to a paid model.
       if (process.env.FISH_API_KEY) {
         voice = await fetch("https://api.fish.audio/v1/tts", {
           method: "POST",
-          headers: {
-            "Authorization": "Bearer " + process.env.FISH_API_KEY,
-            "Content-Type": "application/json",
-            "model": "s3-pro-free"
-          },
+          headers: { "Authorization": "Bearer " + process.env.FISH_API_KEY, "Content-Type": "application/json", "model": "s3-pro-free" },
           body: JSON.stringify({ text: narrationText, format: "mp3" }),
           signal: AbortSignal.timeout(60000)
         });
@@ -141,47 +158,46 @@ async function createCinematicVideo(plan) {
         audioUrl.searchParams.set("format", "mp3");
         voice = await fetch(audioUrl, { signal: AbortSignal.timeout(60000) });
       }
-      if (!voice.ok) throw new Error("Narration service returned HTTP " + voice.status);
-      await fs.promises.writeFile(audioPath, Buffer.from(await voice.arrayBuffer()));
-      const item = media[i % Math.max(1, media.length)];
-      const imagePath = path.join(dir, "background-" + i + ".jpg");
-      let hasPhoto = item ? await fetchImage(item, imagePath) : false;
-      if (!hasPhoto) {
-        const c = createCanvas(W, H), x = c.getContext("2d");
-        const g = x.createLinearGradient(0, 0, W, H); g.addColorStop(0, "#102b46"); g.addColorStop(1, "#176b70");
-        x.fillStyle = g; x.fillRect(0, 0, W, H);
-        x.fillStyle = "#e9c78e"; x.beginPath(); x.arc(540, 310, 95, 0, Math.PI * 2); x.fill();
-        x.fillStyle = "#397b7c"; x.beginPath(); x.moveTo(0, 850); x.lineTo(220, 480); x.lineTo(420, 850); x.lineTo(590, 550); x.lineTo(W, 880); x.lineTo(W, H); x.lineTo(0, H); x.fill();
-        x.fillStyle = "#d8b27b"; x.fillRect(250, 680, 230, 260); x.fillRect(220, 650, 290, 40);
-        x.fillStyle = "#174b5a"; x.fillRect(325, 760, 80, 180);
-        await fs.promises.writeFile(imagePath, c.toBuffer("image/jpeg", 88));
-      } else {
-        credits.push(item);
-      }
+      if (!voice.ok) throw new Error("Persian narration failed with HTTP " + voice.status);
+      const audioBytes = Buffer.from(await voice.arrayBuffer());
+      if (audioBytes.length < 5000) throw new Error("Persian narration returned an empty or invalid audio file.");
+      await fs.promises.writeFile(audioPath, audioBytes);
+
       const overlayPath = path.join(dir, "overlay-" + i + ".png");
-      await fs.promises.writeFile(overlayPath, makeOverlay(plan.topic, section, i, sections.length, item?.license || ""));
-      const duration = Math.max(5, Math.min(18, Number(section.seconds) || 10));
-      const output = path.join(dir, "segment-" + i + ".mp4");
+      await fs.promises.writeFile(overlayPath, makeOverlay(plan, section, i, sections.length, item.license));
+      const duration = clamp(Number(section.seconds) || (i === 0 ? 6 : 12), 6, 22);
+      const output = path.join(dir, "scene-" + i + ".mp4");
+      const drift = i % 2 === 0
+        ? "x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)'"
+        : "x='iw/2-(iw/zoom/2)+12*sin(on/35)':y='ih/2-(ih/zoom/2)-10*sin(on/48)'";
       const filter = "[0:v]scale=" + W + ":" + H + ":force_original_aspect_ratio=increase,crop=" + W + ":" + H +
-        ",zoompan=z='min(zoom+0.00055,1.12)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=" + 1 +
-        ":s=" + W + "x" + H + ":fps=24,setsar=1,format=yuv420p[bg];[bg][1:v]overlay=0:0:format=auto,fade=t=in:st=0:d=0.35,fade=t=out:st=" + Math.max(0, duration - 0.4) + ":d=0.4[v]";
+        ",zoompan=z='min(zoom+0.0009,1.18)':" + drift + ":d=1:s=" + W + "x" + H + ":fps=" + FPS +
+        ",eq=contrast=1.06:saturation=1.12:brightness=0.01,setsar=1,format=yuv420p[bg];" +
+        "[bg][1:v]overlay=0:0:format=auto,fade=t=in:st=0:d=0.45,fade=t=out:st=" + Math.max(0.5, duration - 0.55) + ":d=0.5[v];" +
+        "[2:a]loudnorm=I=-16:TP=-1.5:LRA=11,afade=t=in:st=0:d=0.15,afade=t=out:st=" + Math.max(0.5, duration - 0.35) + ":d=0.3[a]";
       await run(ffmpeg, [
         "-y", "-loop", "1", "-t", String(duration), "-i", imagePath,
         "-loop", "1", "-t", String(duration), "-i", overlayPath,
         "-i", audioPath, "-filter_complex", filter,
-        "-map", "[v]", "-map", "2:a", "-t", String(duration),
-        "-c:v", "libx264", "-preset", "veryfast", "-crf", "23",
-        "-c:a", "aac", "-b:a", "128k", "-r", "24", "-pix_fmt", "yuv420p",
+        "-map", "[v]", "-map", "[a]", "-t", String(duration),
+        "-c:v", "libx264", "-preset", "veryfast", "-crf", "21",
+        "-c:a", "aac", "-b:a", "160k", "-r", String(FPS), "-pix_fmt", "yuv420p",
         "-movflags", "+faststart", output
-      ], { timeout: 90000, maxBuffer: 4 * 1024 * 1024 });
+      ], { timeout: 120000, maxBuffer: 4 * 1024 * 1024 });
       segments.push(output);
     }
+    if (credits.length < 3) throw new Error("Quality gate: at least three distinct documentary visuals are required.");
     const list = path.join(dir, "concat.txt");
     await fs.promises.writeFile(list, segments.map(p => "file '" + p.replace(/'/g, "'\\''") + "'").join("\n"));
     const finalFile = path.join(dir, "danestaniha-iran-short.mp4");
     await run(ffmpeg, ["-y", "-f", "concat", "-safe", "0", "-i", list, "-c", "copy", "-movflags", "+faststart", finalFile],
-      { timeout: 60000, maxBuffer: 4 * 1024 * 1024 });
-    return { dir, file: finalFile, hasNarration: true, voice: "fa-IR-FaridNeural", visualStyle: credits.length ? "Wikimedia documentary photos with animated camera motion and Persian titles" : "Animated illustrated scenes with Persian narration", credits };
+      { timeout: 90000, maxBuffer: 4 * 1024 * 1024 });
+    const quality = await validateVideo(finalFile);
+    return {
+      dir, file: finalFile, hasNarration: true, voice: "fa-IR-FaridNeural",
+      visualStyle: "Vertical documentary edit with distinct Commons photos, cinematic camera motion, color grading, Persian title cards, narration normalization and fades",
+      quality, credits
+    };
   } catch (error) {
     await fs.promises.rm(dir, { recursive: true, force: true }).catch(() => {});
     throw error;
