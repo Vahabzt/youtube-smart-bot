@@ -63,11 +63,12 @@ function loadPersistentState() {
       tokens,
       pendingState: typeof saved.pendingState === "string" ? saved.pendingState : null,
       recentTopics: Array.isArray(saved.recentTopics) ? saved.recentTopics.slice(0, 20) : [],
-      uploadRequests: saved.uploadRequests && typeof saved.uploadRequests === "object" ? saved.uploadRequests : {}
+      uploadRequests: saved.uploadRequests && typeof saved.uploadRequests === "object" ? saved.uploadRequests : {},
+      autoUploadAuthorized: saved.autoUploadAuthorized === true
     };
   } catch (error) {
     if (error.code !== "ENOENT") console.warn("Persistent state could not be loaded:", error.message);
-    return { tokens: null, pendingState: null, recentTopics: [], uploadRequests: {} };
+    return { tokens: null, pendingState: null, recentTopics: [], uploadRequests: {}, autoUploadAuthorized: false };
   }
 }
 const persistentState = loadPersistentState();
@@ -86,6 +87,7 @@ const oauth2Client = new google.auth.OAuth2(
 // OAuth credentials are restored from encrypted persistent storage after every restart.
 let savedTokens = persistentState.tokens;
 let pendingState = persistentState.pendingState;
+let autoUploadAuthorized = persistentState.autoUploadAuthorized === true;
 
 function persistState() {
   const encryptedTokens = savedTokens ? encryptTokens(savedTokens) : null;
@@ -97,7 +99,8 @@ function persistState() {
     encryptedTokens,
     pendingState,
     recentTopics: typeof recentTopics !== "undefined" ? recentTopics.slice(0, 20) : persistentState.recentTopics,
-    uploadRequests: typeof uploadRequests !== "undefined" ? uploadRequests : (persistentState.uploadRequests || {})
+    uploadRequests: typeof uploadRequests !== "undefined" ? uploadRequests : (persistentState.uploadRequests || {}),
+    autoUploadAuthorized
   };
   const temporary = stateFile + ".tmp";
   persistentFs.writeFileSync(temporary, JSON.stringify(state), { mode: 0o600 });
@@ -602,7 +605,7 @@ app.post("/api/publish", async (req, res) => {
   try {
     if (!process.env.BOT_ADMIN_TOKEN) return res.status(503).json({ error: "Secure publishing is not configured." });
     if (!isAuthorizedBotRequest(req)) return res.status(401).json({ error: "Unauthorized." });
-    if (req.body?.confirmUpload !== true) return res.status(400).json({ error: "Set confirmUpload=true to upload a private draft." });
+    if (!autoUploadAuthorized && req.body?.confirmUpload !== true) return res.status(403).json({ error: "First private upload requires explicit approval." });
     requestId = String(req.body.requestId || "");
     if (!/^[a-zA-Z0-9_-]{12,100}$/.test(requestId)) return res.status(400).json({ error: "A valid unique requestId is required." });
     const previous = uploadRequests[requestId];
@@ -641,6 +644,7 @@ app.post("/api/publish", async (req, res) => {
       message: "ویدیو به‌صورت خصوصی بارگذاری شد و تا زمان بررسی شما عمومی نمی‌شود."
     };
     uploadRequests[requestId] = { status: "uploaded_private", response: responseBody, finishedAt: new Date().toISOString() };
+    autoUploadAuthorized = true;
     persistState();
     res.status(201).json(responseBody);
   } catch (error) {
