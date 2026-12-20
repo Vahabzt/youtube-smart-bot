@@ -543,6 +543,95 @@ async function scanTrendingClips() {
     trendScanBusy = false;
   }
 }
+
+const openMediaBusy = { value: false };
+function allowedCommonsLicense(name) {
+  const v = String(name || "").toLowerCase();
+  return /^(cc0|public domain|cc by [1-4](?:\.0)?)$/.test(v.trim());
+}
+async function scanOpenLicensedVideos() {
+  if (openMediaBusy.value) return { scanned: false, reason: "busy" };
+  openMediaBusy.value = true;
+  try {
+    const terms = [...new Set(trendClips.slice(0, 12).map(x => x.trendTerm).filter(Boolean))].slice(0, 4);
+    if (!terms.length) terms.push("Iran");
+    const seen = new Set(trendClips.map(x => x.commonsPageId).filter(Boolean));
+    const additions = [];
+    for (const term of terms) {
+      const url = "https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrsearch=" +
+        encodeURIComponent(term + " filemime:video") +
+        "&gsrnamespace=6&gsrlimit=8&prop=imageinfo&iiprop=url|extmetadata|mime&iiurlwidth=640&format=json&origin=*";
+      const response = await fetch(url, { headers: { "User-Agent": "YouTubeSmartBot/1.0 (open-license media discovery)" }, signal: AbortSignal.timeout(20000) });
+      if (!response.ok) continue;
+      const data = await response.json();
+      for (const page of Object.values(data.query?.pages || {})) {
+        const info = page.imageinfo?.[0], meta = info?.extmetadata || {};
+        const license = String(meta.LicenseShortName?.value || "").replace(/<[^>]*>/g, "").trim();
+        if (!info?.url || !String(info.mime || "").startsWith("video/") || !allowedCommonsLicense(license) || seen.has(String(page.pageid))) continue;
+        additions.push({
+          id: crypto.randomUUID(), commonsPageId: String(page.pageid), title: String(page.title || "").replace(/^File:/, ""),
+          url: info.descriptionurl || "https://commons.wikimedia.org/wiki/" + encodeURIComponent(page.title),
+          downloadUrl: info.url, mime: info.mime, license,
+          licenseUrl: meta.LicenseUrl?.value || null,
+          artist: String(meta.Artist?.value || "نامشخص").replace(/<[^>]*>/g, "").slice(0, 500),
+          attribution: String(meta.AttributionRequired?.value || "").toLowerCase() === "true",
+          trendTerm: term, discoveredAt: new Date().toISOString(),
+          status: "license_verified", source: "Wikimedia Commons",
+          note: "مجوز فایل بررسی شده؛ شرایط انتساب باید در توضیحات ویدیو درج شود."
+        });
+        seen.add(String(page.pageid));
+      }
+    }
+    trendClips.unshift(...additions);
+    trendClips.splice(100);
+    persistState();
+    console.log("Open-license media scan:", additions.length, "verified Commons videos.");
+    return { scanned: true, added: additions.length };
+  } catch (e) {
+    console.warn("Open-license media scan failed:", e.message);
+    return { scanned: false, reason: "source_unavailable" };
+  } finally { openMediaBusy.value = false; }
+}
+async function uploadOneOpenLicensedVideo() {
+  if (!autoUploadAuthorized || !savedTokens) return { uploaded: false, reason: "upload_not_authorized_or_google_disconnected" };
+  const item = trendClips.find(x => x.source === "Wikimedia Commons" && x.status === "license_verified" && allowedCommonsLicense(x.license));
+  if (!item) return { uploaded: false, reason: "no_verified_media" };
+  let filePath = null;
+  try {
+    const response = await fetch(item.downloadUrl, { headers: { "User-Agent": "YouTubeSmartBot/1.0" }, signal: AbortSignal.timeout(90000) });
+    if (!response.ok) throw new Error("Media download HTTP " + response.status);
+    const bytes = Buffer.from(await response.arrayBuffer());
+    if (!bytes.length || bytes.length > 100 * 1024 * 1024) throw new Error("Media file is empty or exceeds 100 MB.");
+    const ext = item.mime === "video/webm" ? ".webm" : item.mime === "video/ogg" ? ".ogv" : ".mp4";
+    filePath = persistentPath.join(dataDir, "commons-" + crypto.randomUUID() + ext);
+    persistentFs.writeFileSync(filePath, bytes, { mode: 0o600 });
+    const youtube = getYouTube();
+    const attribution = "Source: " + item.url + "\nCreator: " + item.artist + "\nLicense: " + item.license + (item.licenseUrl ? " (" + item.licenseUrl + ")" : "");
+    const result = await youtube.videos.insert({
+      part: ["snippet", "status"],
+      requestBody: {
+        snippet: { title: (item.title + " | دانستنی‌های ایران").slice(0, 100), description: "ویدیوی دارای مجوز بازاستفاده از Wikimedia Commons.\n\n" + attribution + "\n\nبازنشر با رعایت شرایط مجوز انجام شده است.", categoryId: "27", defaultLanguage: "fa", tags: ["دانستنی‌های ایران", "ویدیوی آزاد", "Creative Commons"] },
+        status: { privacyStatus: "private", selfDeclaredMadeForKids: false }
+      },
+      media: { body: persistentFs.createReadStream(filePath), mimeType: item.mime },
+      notifySubscribers: false
+    });
+    item.status = "uploaded_private";
+    item.youtubeVideoId = result.data.id;
+    item.uploadedAt = new Date().toISOString();
+    persistState();
+    return { uploaded: true, videoId: result.data.id, title: item.title };
+  } catch (e) {
+    item.status = "upload_failed";
+    item.lastError = String(e.message || "upload failed").slice(0, 250);
+    persistState();
+    console.warn("Open-license upload failed:", e.message);
+    return { uploaded: false, reason: "upload_failed" };
+  } finally {
+    if (filePath) try { persistentFs.unlinkSync(filePath); } catch (_) {}
+  }
+}
+
 app.get("/api/trends", (_req, res) => {
   res.json({
     channel: "دانستنی‌های ایران",
@@ -550,7 +639,7 @@ app.get("/api/trends", (_req, res) => {
     lastScanAt: lastTrendScanAt,
     count: trendClips.length,
     items: trendClips.slice(0, 100),
-    publishingPolicy: "Third-party clips are never downloaded or uploaded unless reuse permission is confirmed."
+    publishingPolicy: "YouTube third-party videos are never downloaded. Only Commons files with CC0, Public Domain or CC BY licenses are eligible for private upload with attribution."
   });
 });
 function startTopicScheduler() {
@@ -559,6 +648,9 @@ function startTopicScheduler() {
     const last = lastScheduledTopicAt ? Date.parse(lastScheduledTopicAt) : 0;
     if (!last || Date.now() - last >= intervalMs) await addScheduledTopic();
     await scanTrendingClips();
+    const lastOpenScan = trendClips.find(item => item.source === "Wikimedia Commons")?.discoveredAt;
+    if (!lastOpenScan || Date.now() - Date.parse(lastOpenScan) >= intervalMs) await scanOpenLicensedVideos();
+    await uploadOneOpenLicensedVideo();
   };
   setTimeout(check, 8000);
   setInterval(check, 60 * 1000);
