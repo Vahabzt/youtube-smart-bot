@@ -528,6 +528,8 @@ async function scanTrendingClips() {
     return { scanned: true, terms: trendTerms.length, added: found.length };
   } catch (error) {
     console.warn("Trending clip scan failed:", error.message);
+    lastTrendScanAt = new Date().toISOString();
+    try { persistState(); } catch (_) {}
     return { scanned: false, reason: "source_unavailable" };
   } finally {
     trendScanBusy = false;
@@ -998,25 +1000,3 @@ app.post("/api/chat", async (req, res) => {
       reply = "درخواست ساخت ویدیو ثبت شد. برای ساخت فایل MP4 روی لینک زیر بزن؛ ویدیو با گویندگی فارسی و تصویرهای مستند/صحنه‌های متحرک آماده می‌شود. هیچ آپلودی در یوتیوب انجام نمی‌شود.";
       actionUrl = "/api/video?topic=" + encodeURIComponent(topic);
     } else if (process.env.GROQ_API_KEY) {
-      const messages = [
-        { role: "system", content: "تو دستیار هوشمند فارسی‌زبان برنامه «ربات هوشمند» برای کانال «دانستنی‌های ایران» هستی. طبیعی، دقیق، مفید و شفاف پاسخ بده. می‌توانی درباره موضوعات عمومی گفتگو کنی، ایده و سناریو بسازی و درباره مدیریت کانال راهنمایی بدهی. هیچ‌گاه ادعا نکن کاری را در یوتیوب، Railway یا سرویس دیگری انجام داده‌ای مگر اینکه ابزار مربوطه واقعاً اجرا شده باشد. تو اجازه اجرای ابزار، انتشار، آپلود، خرید، پرداخت یا تغییر تنظیمات را نداری؛ برای چنین کارهایی فقط راهنمایی بده و تأیید صریح کاربر را لازم بدان. اگر مطمئن نیستی، صادقانه بگو. پاسخ را به فارسی و متناسب با پرسش کاربر بنویس." },
-        ...chatHistory.slice(-12).map(item => ({ role: item.role === "assistant" ? "assistant" : "user", content: String(item.text || "").slice(0, 3000) })),
-        { role: "user", content: message }
-      ];
-      const aiResponse = await fetch("https://api.groq.com/openai/v1/chat/completions", {
-        method: "POST",
-        headers: { "Authorization": "Bearer " + process.env.GROQ_API_KEY, "Content-Type": "application/json" },
-        body: JSON.stringify({ model: "openai/gpt-oss-120b", messages, temperature: 0.6, max_completion_tokens: 1200 }),
-        signal: AbortSignal.timeout(30000)
-      });
-      if (!aiResponse.ok) {
-        const status = aiResponse.status;
-        if (status === 429) throw new Error("AI_FREE_QUOTA");
-        throw new Error("AI_PROVIDER_HTTP_" + status);
-      }
-      const aiData = await aiResponse.json();
-      reply = aiData.choices?.[0]?.message?.content?.trim() || "پاسخی از هوش مصنوعی دریافت نشد؛ دوباره تلاش کن.";
-    } else if (/راهنما|کمک|چه کار|دستور/.test(normalized)) {
-      reply = "می‌توانی این دستورها را بنویسی:\\n• وضعیت ربات\\n• اطلاعات کانال\\n• ویدیوهای اخیر کانال\\n• موضوع جدید پیشنهاد بده\\n• برنامه محتوایی بساز\\n\\nانتشار عمومی و آپلود از این چت عمداً قفل است تا بدون تأیید تو ویدیویی منتشر نشود.";
-    } else if (/وضعیت|آنلاین|سلامت/.test(normalized)) {
-      reply = "وضعیت ربات: آنلاین\\nاتصال گوگل: " + (savedTokens ? "متصل" : "متصل نیست") + "\\nذخیره‌سازی پایدار: فعال\\nتأیید انتشار عمومی: لازم است.";
