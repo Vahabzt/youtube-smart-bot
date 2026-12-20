@@ -69,11 +69,13 @@ function loadPersistentState() {
       lastScheduledTopicAt: typeof saved.lastScheduledTopicAt === "string" ? saved.lastScheduledTopicAt : null,
       uploadRequests: saved.uploadRequests && typeof saved.uploadRequests === "object" ? saved.uploadRequests : {},
       autoUploadAuthorized: saved.autoUploadAuthorized === true,
-      chatHistory: Array.isArray(saved.chatHistory) ? saved.chatHistory.slice(-40) : []
+      chatHistory: Array.isArray(saved.chatHistory) ? saved.chatHistory.slice(-40) : [],
+      growthOpportunities: Array.isArray(saved.growthOpportunities) ? saved.growthOpportunities.slice(0, 60) : [],
+      lastGrowthScanAt: typeof saved.lastGrowthScanAt === "string" ? saved.lastGrowthScanAt : null
     };
   } catch (error) {
     if (error.code !== "ENOENT") console.warn("Persistent state could not be loaded:", error.message);
-    return { tokens: null, pendingState: null, recentTopics: [], contentQueue: [], lastScheduledTopicAt: null, uploadRequests: {}, autoUploadAuthorized: false };
+    return { tokens: null, pendingState: null, recentTopics: [], contentQueue: [], lastScheduledTopicAt: null, uploadRequests: {}, autoUploadAuthorized: false, growthOpportunities: [], lastGrowthScanAt: null };
   }
 }
 const persistentState = loadPersistentState();
@@ -110,7 +112,9 @@ function persistState() {
     lastTrendScanAt: typeof lastTrendScanAt !== "undefined" ? lastTrendScanAt : persistentState.lastTrendScanAt,
     uploadRequests: typeof uploadRequests !== "undefined" ? uploadRequests : (persistentState.uploadRequests || {}),
     autoUploadAuthorized,
-    chatHistory: chatHistory.slice(-40)
+    chatHistory: chatHistory.slice(-40),
+    growthOpportunities: typeof growthOpportunities !== "undefined" ? growthOpportunities.slice(0, 60) : (persistentState.growthOpportunities || []),
+    lastGrowthScanAt: typeof lastGrowthScanAt !== "undefined" ? lastGrowthScanAt : persistentState.lastGrowthScanAt
   };
   const temporary = stateFile + ".tmp";
   persistentFs.writeFileSync(temporary, JSON.stringify(state), { mode: 0o600 });
@@ -147,6 +151,10 @@ function add(m){const d=document.createElement('div');d.className='msg '+(m.role
 async function history(){try{const r=await fetch('/api/chat/history');const j=await r.json();(j.messages||[]).forEach(add)}catch(e){}if(!chat.children.length)add({role:'assistant',text:'سلام! من دستیار ربات هوشمند هستم. دستور خود را بنویسید؛ مثلاً «وضعیت ربات» یا «یک موضوع جدید پیشنهاد بده».'})}
 async function ask(text){add({role:'user',text});input.value='';send.disabled=true;send.textContent='…';try{const r=await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({message:text})});const j=await r.json();add({role:'assistant',text:j.reply||j.error||'پاسخی دریافت نشد.'});if(j.actionUrl){const a=document.createElement('a');a.href=j.actionUrl;a.textContent='باز کردن خروجی';a.style.color='#f1c76e';a.style.padding='0 18px';chat.appendChild(a)}}catch(e){add({role:'assistant',text:'ارتباط با سرور برقرار نشد. دوباره تلاش کنید.'})}finally{send.disabled=false;send.textContent='ارسال';input.focus()}}
 form.addEventListener('submit',e=>{e.preventDefault();const v=input.value.trim();if(v)ask(v)});document.querySelectorAll('[data-cmd]').forEach(b=>b.addEventListener('click',()=>ask(b.dataset.cmd)));history();
+const opps=document.getElementById('opps'),scanBtn=document.getElementById('scan');
+async function loadOpps(){try{const r=await fetch('/api/growth-opportunities'),j=await r.json();opps.textContent='آخرین بررسی: '+(j.lastScanAt||'هنوز انجام نشده')+' | تعداد: '+(j.count||0);(j.items||[]).slice(0,12).forEach(item=>{const box=document.createElement('div');box.style.cssText='padding:12px;margin:10px 0;background:#0d1727;border-radius:12px';const a=document.createElement('a');a.href=item.url;a.target='_blank';a.rel='noopener';a.textContent=item.title+' — '+item.channelTitle+' | بازدید: '+(item.views||'نامشخص');a.style.color='#e8c879';box.appendChild(a);const b=document.createElement('button');b.textContent='پیشنهاد کامنت مرتبط';b.onclick=async()=>{b.disabled=true;try{const r=await fetch('/api/growth-comment-draft',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({videoId:item.videoId})});const j=await r.json();const p=document.createElement('p');p.textContent=j.draft||j.error||'ناموفق';box.appendChild(p);if(j.draft){const c=document.createElement('button');c.textContent='کپی متن';c.onclick=()=>navigator.clipboard.writeText(j.draft);box.appendChild(c)}}catch(e){}finally{b.disabled=false}};box.appendChild(b);opps.appendChild(box)})}catch(e){opps.textContent='دریافت فرصت‌ها ناموفق بود.'}}
+scanBtn.onclick=async()=>{scanBtn.disabled=true;scanBtn.textContent='در حال جست‌وجو…';try{const r=await fetch('/api/growth-opportunities/scan',{method:'POST'});const j=await r.json();opps.textContent=j.error||('بررسی انجام شد؛ '+j.added+' فرصت تازه پیدا شد.');await loadOpps()}catch(e){opps.textContent='ارتباط برقرار نشد.'}finally{scanBtn.disabled=false;scanBtn.textContent='اکنون فرصت‌های جدید را پیدا کن'}};
+loadOpps();
 </script></body></html>`);
 });
 
@@ -292,6 +300,9 @@ let lastScheduledTopicAt = persistentState.lastScheduledTopicAt || null;
 let topicSchedulerBusy = false;
 const uploadRequests = persistentState.uploadRequests || {};
 const chatHistory = persistentState.chatHistory || [];
+const growthOpportunities = persistentState.growthOpportunities || [];
+let lastGrowthScanAt = persistentState.lastGrowthScanAt || null;
+let growthScanBusy = false;
 async function researchTopic(topic) {
   const headers = { "User-Agent": "YouTubeSmartBot/1.0 (educational channel; contact: support@example.com)" };
   const searchTerm = String(topic).replace(/[؟?]/g, "").trim();
@@ -648,6 +659,7 @@ function startTopicScheduler() {
     const last = lastScheduledTopicAt ? Date.parse(lastScheduledTopicAt) : 0;
     if (!last || Date.now() - last >= intervalMs) await addScheduledTopic();
     await scanTrendingClips();
+    await scanGrowthOpportunities(false);
     const lastOpenScan = trendClips.find(item => item.source === "Wikimedia Commons")?.discoveredAt;
     if (!lastOpenScan || Date.now() - Date.parse(lastOpenScan) >= intervalMs) await scanOpenLicensedVideos();
     await uploadOneOpenLicensedVideo();
@@ -1034,11 +1046,108 @@ app.post("/api/publish", async (req, res) => {
 });
 
 // Ethical audience-growth studio: plans content and discovery tactics; never buys followers or spams.
+
+async function scanGrowthOpportunities(force = false) {
+  const intervalMs = 6 * 60 * 60 * 1000;
+  if (!savedTokens) return { scanned: false, reason: "google_not_connected" };
+  if (growthScanBusy) return { scanned: false, reason: "busy" };
+  if (!force && lastGrowthScanAt && Date.now() - Date.parse(lastGrowthScanAt) < intervalMs) return { scanned: false, reason: "interval_not_elapsed" };
+  growthScanBusy = true;
+  try {
+    const yt = getYouTube();
+    const own = await yt.channels.list({ part: ["id"], mine: true });
+    const ownId = own.data.items?.[0]?.id || "";
+    const queries = ["دانستنی‌های ایران", "تاریخ ایران", "جغرافیای ایران"];
+    const known = new Set(growthOpportunities.map(x => x.videoId));
+    const added = [];
+    for (const q of queries) {
+      const result = await yt.search.list({
+        part: ["snippet"], q, type: ["video"], order: "viewCount",
+        publishedAfter: new Date(Date.now() - 30 * 86400000).toISOString(),
+        maxResults: 5, safeSearch: "strict", relevanceLanguage: "fa", regionCode: "IR"
+      });
+      for (const item of result.data.items || []) {
+        const videoId = item.id?.videoId;
+        const channelId = item.snippet?.channelId || "";
+        if (!videoId || known.has(videoId) || channelId === ownId) continue;
+        added.push({
+          id: crypto.randomUUID(), videoId, title: String(item.snippet?.title || "").slice(0, 250),
+          description: String(item.snippet?.description || "").slice(0, 1000),
+          channelId, channelTitle: String(item.snippet?.channelTitle || "").slice(0, 150),
+          publishedAt: item.snippet?.publishedAt || null,
+          url: "https://www.youtube.com/watch?v=" + videoId,
+          discoveredAt: new Date().toISOString(), status: "comment_draft_available"
+        });
+        known.add(videoId);
+      }
+    }
+    const ids = added.map(x => x.videoId);
+    if (ids.length) {
+      const stats = await yt.videos.list({ part: ["statistics"], id: ids });
+      const byId = new Map((stats.data.items || []).map(x => [x.id, x.statistics || {}]));
+      for (const item of added) item.views = byId.get(item.videoId)?.viewCount || "0";
+    }
+    growthOpportunities.unshift(...added);
+    growthOpportunities.splice(60);
+    lastGrowthScanAt = new Date().toISOString();
+    persistState();
+    console.log("Organic growth opportunity scan completed:", added.length, "relevant videos.");
+    return { scanned: true, added: added.length, lastScanAt: lastGrowthScanAt };
+  } catch (error) {
+    console.warn("Growth opportunity scan failed:", error.message);
+    return { scanned: false, reason: "source_unavailable" };
+  } finally { growthScanBusy = false; }
+}
+app.get("/api/growth-opportunities", (_req, res) => {
+  res.json({
+    channel: "دانستنی‌های ایران",
+    automaticDiscovery: true,
+    scanIntervalHours: 6,
+    lastScanAt: lastGrowthScanAt,
+    count: growthOpportunities.length,
+    items: growthOpportunities.slice(0, 30),
+    policy: "Discovery and relevant comment drafts only. No automated comments, unsolicited messages, subscriptions or artificial engagement."
+  });
+});
+app.post("/api/growth-opportunities/scan", async (_req, res) => {
+  const result = await scanGrowthOpportunities(true);
+  if (!result.scanned && result.reason === "google_not_connected") return res.status(401).json({ error: "ابتدا اتصال گوگل/یوتیوب را برقرار کن." });
+  res.status(result.scanned ? 200 : 503).json(result);
+});
+app.post("/api/growth-comment-draft", async (req, res) => {
+  const videoId = String(req.body?.videoId || "").trim();
+  const item = growthOpportunities.find(x => x.videoId === videoId);
+  if (!item) return res.status(404).json({ error: "ویدیوی هدف در فهرست فرصت‌ها پیدا نشد." });
+  if (!process.env.GROQ_API_KEY) return res.status(503).json({ error: "هوش مصنوعی رایگان تنظیم نشده؛ هیچ هزینه‌ای انجام نمی‌شود." });
+  try {
+    const response = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+      method: "POST", headers: { "Authorization": "Bearer " + process.env.GROQ_API_KEY, "Content-Type": "application/json" },
+      body: JSON.stringify({ model: "openai/gpt-oss-120b", temperature: 0.65, max_completion_tokens: 220,
+        messages: [
+          { role: "system", content: "یک کامنت فارسی کوتاه، طبیعی، محترمانه و واقعاً مرتبط با محتوای ویدیوی داده‌شده بنویس. یک نکته یا پرسش ارزشمند اضافه کن. تبلیغ کانال، لینک، درخواست سابسکرایب، تعریف کلیشه‌ای، تکرار یا اسپم نداشته باشد. اگر اطلاعات کافی نیست، یک پرسش صادقانه و مرتبط مطرح کن. فقط متن کامنت." },
+          { role: "user", content: "عنوان: " + item.title + "\nتوضیحات: " + item.description.slice(0, 700) }
+        ] }),
+      signal: AbortSignal.timeout(25000)
+    });
+    if (!response.ok) return res.status(response.status === 429 ? 429 : 502).json({ error: response.status === 429 ? "سهمیه رایگان هوش مصنوعی تمام شده؛ بعداً تلاش کن." : "ساخت پیش‌نویس ناموفق بود." });
+    const data = await response.json();
+    const draft = String(data.choices?.[0]?.message?.content || "").trim().replace(/^["'«]|["'»]$/g, "").slice(0, 500);
+    if (!draft) throw new Error("empty draft");
+    item.commentDraft = draft;
+    item.commentDraftAt = new Date().toISOString();
+    persistState();
+    res.json({ videoId, draft, publishMode: "manual_only", note: "پیش‌نویس را بخوان و فقط در صورت مرتبط بودن، خودت منتشر کن." });
+  } catch (error) {
+    console.warn("Comment draft generation failed:", error.message);
+    res.status(502).json({ error: "ساخت پیش‌نویس فعلاً ناموفق بود." });
+  }
+});
+
 const growthRate = new Map();
 app.get("/growth", (_req, res) => {
   res.type("html").send(`<!doctype html><html lang="fa" dir="rtl"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>مرکز رشد کانال</title>
   <style>body{margin:0;background:#0b1220;color:#eef3fb;font:15px Tahoma,Arial;padding:20px}.wrap{max-width:760px;margin:auto}.panel{background:#111c2d;border:1px solid #2b3c55;border-radius:18px;padding:20px}textarea,input,button{width:100%;box-sizing:border-box;border-radius:12px;padding:13px;margin:8px 0;background:#17243a;color:white;border:1px solid #344761;font:inherit}button{background:#d6a746;color:#152033;font-weight:bold;cursor:pointer}pre{white-space:pre-wrap;line-height:2;font:14px Tahoma,Arial;background:#0d1727;padding:15px;border-radius:12px}small{color:#9eacc1;line-height:2}</style>
-  <main class="wrap"><h2>مرکز رشد دانستنی‌های ایران</h2><p>برنامه جذب مخاطب واقعی، بدون فالوور جعلی، اسپم یا تعامل ساختگی.</p><section class="panel"><label>موضوع یا هدف این هفته</label><textarea id="topic" rows="3" maxlength="500" placeholder="مثلاً رشد مخاطب علاقه‌مند به تاریخ و دانستنی‌های ایران"></textarea><label>پلتفرم‌های هدف</label><input id="platforms" maxlength="160" value="YouTube Shorts, YouTube Community, Instagram"><button id="go">ساخت برنامه رشد حرفه‌ای</button><small>خروجی شامل ایده‌های محتوا، شروع جذاب، عنوان و توضیحات، زمان‌بندی، دعوت به دنبال‌کردن و شاخص‌های سنجش است. هیچ پستی خودکار منتشر نمی‌شود.</small><pre id="result">موضوعت را وارد کن و روی ساخت برنامه بزن.</pre></section><p><a style="color:#e8c879" href="/">بازگشت به ربات</a></p></main>
+  <main class="wrap"><h2>مرکز رشد دانستنی‌های ایران</h2><p>برنامه جذب مخاطب واقعی، بدون فالوور جعلی، اسپم یا تعامل ساختگی.</p><section class="panel"><label>موضوع یا هدف این هفته</label><textarea id="topic" rows="3" maxlength="500" placeholder="مثلاً رشد مخاطب علاقه‌مند به تاریخ و دانستنی‌های ایران"></textarea><label>پلتفرم‌های هدف</label><input id="platforms" maxlength="160" value="YouTube Shorts, YouTube Community, Instagram"><button id="go">ساخت برنامه رشد حرفه‌ای</button><small>خروجی شامل ایده‌های محتوا، شروع جذاب، عنوان و توضیحات، زمان‌بندی و شاخص‌های سنجش است.</small><hr><h3>فرصت‌های تعامل واقعی</h3><p>ربات هر ۶ ساعت ویدیوهای مرتبط و پربازدید را پیدا می‌کند و برایشان کامنت مرتبط پیشنهاد می‌دهد؛ ارسال کامنت فقط با بررسی و اقدام خودت است.</p><button id="scan">اکنون فرصت‌های جدید را پیدا کن</button><div id="opps">در حال دریافت فهرست…</div><pre id="result">موضوعت را وارد کن و روی ساخت برنامه بزن.</pre></section><p><a style="color:#e8c879" href="/">بازگشت به ربات</a></p></main>
   <script>const b=document.getElementById('go'),out=document.getElementById('result');b.onclick=async()=>{b.disabled=true;b.textContent='در حال ساخت…';out.textContent='در حال آماده‌سازی برنامه…';try{const r=await fetch('/api/growth-plan',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({topic:document.getElementById('topic').value,platforms:document.getElementById('platforms').value})});const j=await r.json();out.textContent=j.plan||j.error||'پاسخی دریافت نشد.'}catch(e){out.textContent='ارتباط برقرار نشد؛ دوباره تلاش کن.'}finally{b.disabled=false;b.textContent='ساخت برنامه رشد حرفه‌ای'}};</script></html>`);
 });
 
