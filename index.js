@@ -62,11 +62,12 @@ function loadPersistentState() {
     return {
       tokens,
       pendingState: typeof saved.pendingState === "string" ? saved.pendingState : null,
-      recentTopics: Array.isArray(saved.recentTopics) ? saved.recentTopics.slice(0, 20) : []
+      recentTopics: Array.isArray(saved.recentTopics) ? saved.recentTopics.slice(0, 20) : [],
+      uploadRequests: saved.uploadRequests && typeof saved.uploadRequests === "object" ? saved.uploadRequests : {}
     };
   } catch (error) {
     if (error.code !== "ENOENT") console.warn("Persistent state could not be loaded:", error.message);
-    return { tokens: null, pendingState: null, recentTopics: [] };
+    return { tokens: null, pendingState: null, recentTopics: [], uploadRequests: {} };
   }
 }
 const persistentState = loadPersistentState();
@@ -95,7 +96,8 @@ function persistState() {
     version: 1,
     encryptedTokens,
     pendingState,
-    recentTopics: typeof recentTopics !== "undefined" ? recentTopics.slice(0, 20) : persistentState.recentTopics
+    recentTopics: typeof recentTopics !== "undefined" ? recentTopics.slice(0, 20) : persistentState.recentTopics,
+    uploadRequests: typeof uploadRequests !== "undefined" ? uploadRequests : (persistentState.uploadRequests || {})
   };
   const temporary = stateFile + ".tmp";
   persistentFs.writeFileSync(temporary, JSON.stringify(state), { mode: 0o600 });
@@ -262,6 +264,7 @@ const topicPool = [
   { category: "طبیعت و جغرافیا", topics: ["چرا ایران چهار فصل متفاوت دارد؟", "بلندترین قله‌های ایران چه ویژگی‌هایی دارند؟", "غارهای نمکی ایران چگونه شکل می‌گیرند؟", "جزیره هرمز چرا رنگارنگ است؟"] }
 ];
 const recentTopics = persistentState.recentTopics;
+const uploadRequests = persistentState.uploadRequests || {};
 async function researchTopic(topic) {
   const headers = { "User-Agent": "YouTubeSmartBot/1.0 (educational channel; contact: support@example.com)" };
   const searchTerm = String(topic).replace(/[؟?]/g, "").trim();
@@ -595,72 +598,58 @@ function isAuthorizedBotRequest(req) {
 
 app.post("/api/publish", async (req, res) => {
   let generated;
+  let requestId = "";
   try {
-    if (!process.env.BOT_ADMIN_TOKEN) {
-      return res.status(503).json({ error: "Secure publishing is not configured." });
-    }
-    if (!isAuthorizedBotRequest(req)) {
-      return res.status(401).json({ error: "Unauthorized." });
-    }
-    if (req.body?.confirmUpload !== true) {
-      return res.status(400).json({ error: "Set confirmUpload=true to upload a private draft." });
-    }
+    if (!process.env.BOT_ADMIN_TOKEN) return res.status(503).json({ error: "Secure publishing is not configured." });
+    if (!isAuthorizedBotRequest(req)) return res.status(401).json({ error: "Unauthorized." });
+    if (req.body?.confirmUpload !== true) return res.status(400).json({ error: "Set confirmUpload=true to upload a private draft." });
+    requestId = String(req.body.requestId || "");
+    if (!/^[a-zA-Z0-9_-]{12,100}$/.test(requestId)) return res.status(400).json({ error: "A valid unique requestId is required." });
+    const previous = uploadRequests[requestId];
+    if (previous?.status === "uploaded_private") return res.status(200).json(previous.response);
+    if (previous) return res.status(409).json({ error: "This upload request was already started or failed; it will not be repeated.", requestStatus: previous.status });
+    uploadRequests[requestId] = { status: "in_progress", startedAt: new Date().toISOString() };
+    persistState();
+
     const picked = chooseTopic();
     const research = await researchTopic(picked.topic);
     const script = buildShortScript(picked.topic, research);
     if (!script || !research?.url) {
+      uploadRequests[requestId] = { status: "failed", reason: "research_unavailable", finishedAt: new Date().toISOString() };
+      persistState();
       return res.status(422).json({ error: "No reliable research source was found; nothing was uploaded." });
     }
 
     generated = await createCinematicVideo({ ...picked, research, script });
-    const creditLines = (generated.credits || []).map(item =>
-      [item.title, item.artist, item.license, item.source].filter(Boolean).join(" — ")
-    );
+    const creditLines = (generated.credits || []).map(item => [item.title, item.artist, item.license, item.source].filter(Boolean).join(" — "));
     const title = String(req.body.title || (picked.topic + " | دانستنی‌های ایران #Shorts")).slice(0, 100);
-    const description = String(req.body.description ||
-      (script.map(part => part.text).join("\n\n") +
-       "\n\nمنبع پژوهش: " + research.url +
-       (creditLines.length ? "\n\nاعتبار تصاویر:\n" + creditLines.join("\n") : "") +
-       "\n\n#دانستنی_های_ایران #ایران #Shorts")
-    ).slice(0, 5000);
-
+    const description = String(req.body.description || (script.map(part => part.text).join("\\n\\n") + "\\n\\nمنبع پژوهش: " + research.url + (creditLines.length ? "\\n\\nاعتبار تصاویر:\\n" + creditLines.join("\\n") : "") + "\\n\\n#دانستنی_های_ایران #ایران #Shorts")).slice(0, 5000);
     const youtube = getYouTube();
     const uploaded = await youtube.videos.insert({
       part: ["snippet", "status"],
       requestBody: {
-        snippet: {
-          title,
-          description,
-          categoryId: "27",
-          defaultLanguage: "fa",
-          defaultAudioLanguage: "fa",
-          tags: ["دانستنی‌های ایران", "ایران", "دانستنی", "Shorts"]
-        },
-        status: {
-          privacyStatus: "private",
-          selfDeclaredMadeForKids: false
-        }
+        snippet: { title, description, categoryId: "27", defaultLanguage: "fa", defaultAudioLanguage: "fa", tags: ["دانستنی‌های ایران", "ایران", "دانستنی", "Shorts"] },
+        status: { privacyStatus: "private", selfDeclaredMadeForKids: false }
       },
-      media: {
-        body: fs.createReadStream(generated.file),
-        mimeType: "video/mp4"
-      },
+      media: { body: fs.createReadStream(generated.file), mimeType: "video/mp4" },
       notifySubscribers: false
     });
-
-    res.status(201).json({
-      status: "uploaded_private",
-      videoId: uploaded.data.id,
-      title,
+    const responseBody = {
+      status: "uploaded_private", videoId: uploaded.data.id, title,
       privacyStatus: uploaded.data.status?.privacyStatus || "private",
       url: uploaded.data.id ? "https://www.youtube.com/watch?v=" + uploaded.data.id : null,
       message: "ویدیو به‌صورت خصوصی بارگذاری شد و تا زمان بررسی شما عمومی نمی‌شود."
-    });
+    };
+    uploadRequests[requestId] = { status: "uploaded_private", response: responseBody, finishedAt: new Date().toISOString() };
+    persistState();
+    res.status(201).json(responseBody);
   } catch (error) {
-    console.error("Private YouTube upload failed:", error.message);
-    if (!res.headersSent) {
-      res.status(502).json({ error: "بارگذاری خصوصی ویدیو ناموفق بود. جزئیات حساس حذف شدند." });
+    if (requestId && uploadRequests[requestId]?.status === "in_progress") {
+      uploadRequests[requestId] = { status: "failed_or_unknown", finishedAt: new Date().toISOString() };
+      try { persistState(); } catch (_) {}
     }
+    console.error("Private YouTube upload failed:", error.message);
+    if (!res.headersSent) res.status(502).json({ error: "بارگذاری خصوصی ویدیو ناموفق بود. جزئیات حساس حذف شدند." });
   } finally {
     if (generated?.dir) await fs.promises.rm(generated.dir, { recursive: true, force: true }).catch(() => {});
   }
