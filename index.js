@@ -7,6 +7,32 @@ const app = express();
 const { createCinematicVideo } = require("./cinematic-video");
 app.use(express.json());
 
+// Per-IP and global throttles for public endpoints that consume external API quota or media resources.
+const requestRateLimits = new Map();
+function allowRequest(req, res, scope, maxRequests, windowMs, globalMax = null) {
+  const now = Date.now();
+  const ip = String(req.headers["x-forwarded-for"] || req.socket.remoteAddress || "unknown").split(",")[0].trim();
+  const checks = [{ key: scope + ":" + ip, max: maxRequests }, ...(globalMax ? [{ key: scope + ":global", max: globalMax }] : [])];
+  for (const check of checks) {
+    const recent = (requestRateLimits.get(check.key) || []).filter(time => now - time < windowMs);
+    if (recent.length >= check.max) {
+      res.status(429).json({ error: "سقف درخواست این بخش موقتاً پر شده است؛ بعداً دوباره تلاش کن." });
+      return false;
+    }
+  }
+  for (const check of checks) {
+    const recent = (requestRateLimits.get(check.key) || []).filter(time => now - time < windowMs);
+    recent.push(now);
+    requestRateLimits.set(check.key, recent);
+  }
+  if (requestRateLimits.size > 5000) {
+    for (const [key, values] of requestRateLimits) {
+      if (!values.some(time => now - time < windowMs)) requestRateLimits.delete(key);
+    }
+  }
+  return true;
+}
+
 // Durable application state on the Railway Volume. OAuth tokens are encrypted at rest.
 const persistentFs = require("fs");
 const persistentPath = require("path");
@@ -1169,6 +1195,7 @@ async function buildProfessionalVideoScript(topic, research) {
 app.get("/api/video", async (_req, res) => {
   let generated;
   try {
+    if (!allowRequest(_req, res, "short-video", 3, 60 * 60 * 1000, 10)) return;
     const requestedTopic = String(_req.query.topic || "").trim().slice(0, 180);
     const picked = requestedTopic
       ? { category: "درخواست کاربر", topic: requestedTopic }
@@ -1196,6 +1223,7 @@ app.get("/api/video", async (_req, res) => {
 app.get("/api/long-video", async (req, res) => {
   let generated;
   try {
+    if (!allowRequest(req, res, "long-video", 1, 24 * 60 * 60 * 1000, 2)) return;
     const requestedTopic = String(req.query.topic || "").trim().slice(0, 180);
     const picked = requestedTopic ? { category: "درخواست کاربر", topic: requestedTopic } : chooseTopic();
     const research = await researchLongFormTopic(picked.topic);
@@ -1497,8 +1525,10 @@ async function scanChannelAnalytics(force = false) {
   }
 }
 app.post("/api/growth-insights/scan", async (_req, res) => {
-  const result = await scanChannelAnalytics(true);
+  if (!allowRequest(_req, res, "analytics-scan", 1, 24 * 60 * 60 * 1000, 2)) return;
+  const result = await scanChannelAnalytics(false);
   if (!result.scanned && result.reason === "google_not_connected") return res.status(401).json({ error: "ابتدا اتصال گوگل/یوتیوب را برقرار کن." });
+  if (!result.scanned && result.reason === "interval_not_elapsed") return res.json({ ...result, lastScanAt: lastAnalyticsScanAt, note: "برای جلوگیری از مصرف تکراری سهمیه، تحلیل حداکثر هر ۲۴ ساعت تازه می‌شود." });
   if (!result.scanned) return res.status(503).json({ error: result.reason === "analytics_scope_required" ? "دسترسی YouTube Analytics نیاز به تأیید دوباره اتصال گوگل دارد." : "دریافت آمار تحلیلی فعلاً ممکن نشد." , reason: result.reason });
   res.json(result);
 });
@@ -1529,14 +1559,17 @@ app.get("/api/growth-opportunities", (_req, res) => {
   });
 });
 app.post("/api/growth-opportunities/scan", async (_req, res) => {
-  const result = await scanGrowthOpportunities(true);
+  if (!allowRequest(_req, res, "growth-opportunity-scan", 1, 6 * 60 * 60 * 1000, 2)) return;
+  const result = await scanGrowthOpportunities(false);
   if (!result.scanned && result.reason === "google_not_connected") return res.status(401).json({ error: "ابتدا اتصال گوگل/یوتیوب را برقرار کن." });
-  res.status(result.scanned ? 200 : 503).json(result);
+  res.status(result.scanned || result.reason === "interval_not_elapsed" ? 200 : 503).json(result);
 });
 app.post("/api/growth-comment-draft", async (req, res) => {
   const videoId = String(req.body?.videoId || "").trim();
   const item = growthOpportunities.find(x => x.videoId === videoId);
   if (!item) return res.status(404).json({ error: "ویدیوی هدف در فهرست فرصت‌ها پیدا نشد." });
+  if (item.commentDraft) return res.json({ videoId, draft: item.commentDraft, publishMode: "manual_only", cached: true, note: "این پیش‌نویس قبلاً ساخته شده است؛ انتشار فقط با اقدام دستی انجام می‌شود." });
+  if (!allowRequest(req, res, "growth-comment-draft", 10, 60 * 60 * 1000, 30)) return;
   if (!process.env.GROQ_API_KEY) return res.status(503).json({ error: "هوش مصنوعی رایگان تنظیم نشده؛ هیچ هزینه‌ای انجام نمی‌شود." });
   try {
     const response = await fetch("https://api.groq.com/openai/v1/chat/completions", {
@@ -1612,6 +1645,7 @@ app.get("/api/chat/history", (_req, res) => {
   res.json({ messages: chatHistory.slice(-40) });
 });
 app.post("/api/chat", async (req, res) => {
+  if (!allowRequest(req, res, "chat", 30, 60 * 60 * 1000, 120)) return;
   const message = String(req.body?.message || "").trim().slice(0, 1000);
   if (!message) return res.status(400).json({ error: "پیام خالی است." });
   const normalized = message.toLowerCase();
