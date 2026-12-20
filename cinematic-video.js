@@ -114,7 +114,7 @@ function makeOverlay(plan, section, index, total, credit) {
   return canvas.toBuffer("image/png");
 }
 
-function makeLandscapeOverlay(plan, section, index, total) {
+function makeLandscapeOverlay(plan, section, index, total, credit) {
   const width = 1280, height = 720;
   const canvas = createCanvas(width, height), ctx = canvas.getContext("2d");
   const shade = ctx.createLinearGradient(0, 0, 0, height);
@@ -136,6 +136,13 @@ function makeLandscapeOverlay(plan, section, index, total) {
   ctx.fillStyle = "#fff";
   const bodyRows = wrapRtl(ctx, section.text, width - 150, 'bold 29px "Noto Naskh Arabic"', 3);
   bodyRows.forEach((row, i) => ctx.fillText(row, width - 78, height - 169 + i * 42));
+  if (credit) {
+    ctx.direction = "ltr"; ctx.textAlign = "left";
+    ctx.fillStyle = "rgba(255,255,255,.82)";
+    ctx.font = "12px sans-serif";
+    const attribution = [credit.artist, credit.license, credit.source].filter(Boolean).join(" | ");
+    ctx.fillText(attribution.slice(0, 150), 54, height - 48);
+  }
   ctx.fillStyle = "rgba(255,255,255,.25)"; ctx.fillRect(54, height - 34, width - 108, 5);
   ctx.fillStyle = "#f4d28a"; ctx.fillRect(54, height - 34, (width - 108) * ((index + 1) / total), 5);
   return canvas.toBuffer("image/png");
@@ -206,7 +213,7 @@ async function createCinematicVideo(plan) {
 
       const overlayPath = path.join(dir, "overlay-" + i + ".png");
       await fs.promises.writeFile(overlayPath, landscape
-        ? makeLandscapeOverlay(plan, section, i, sections.length)
+        ? makeLandscapeOverlay(plan, section, i, sections.length, item)
         : makeOverlay(plan, section, i, sections.length, item.license));
       const audioDuration = landscape ? await getMediaDuration(audioPath) : null;
       if (landscape && (audioDuration < 8 || audioDuration > 100)) {
