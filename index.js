@@ -604,7 +604,10 @@ async function scanOpenLicensedVideos() {
   } finally { openMediaBusy.value = false; }
 }
 async function uploadOneOpenLicensedVideo() {
-  if (!autoUploadAuthorized || !savedTokens) return { uploaded: false, reason: "upload_not_authorized_or_google_disconnected" };
+  if (!autoUploadAuthorized || !savedTokens) {
+    console.log("Private trending Short skipped:", autoUploadAuthorized ? "Google account disconnected" : "private upload approval not stored");
+    return { uploaded: false, reason: "upload_not_authorized_or_google_disconnected" };
+  }
   const item = trendClips.find(x => x.source === "Wikimedia Commons" && x.status === "license_verified" && allowedCommonsLicense(x.license));
   if (!item) return { uploaded: false, reason: "no_verified_media" };
   let filePath = null;
@@ -709,9 +712,10 @@ function startTopicScheduler() {
   const intervalMs = 2 * 60 * 60 * 1000;
   const check = async () => {
     const last = lastScheduledTopicAt ? Date.parse(lastScheduledTopicAt) : 0;
-    if (!last || Date.now() - last >= intervalMs) await addScheduledTopic();
+    const hotUpload = await uploadOneTrendingOriginalShort();
+    if (hotUpload.uploaded) console.log("Private trending Short upload confirmed:", hotUpload.videoId);
     await scanTrendingClips();
-    await uploadOneTrendingOriginalShort();
+    if (!last || Date.now() - last >= intervalMs) await addScheduledTopic();
     await scanGrowthOpportunities(false);
     const lastOpenScan = trendClips.find(item => item.source === "Wikimedia Commons")?.discoveredAt;
     if (!lastOpenScan || Date.now() - Date.parse(lastOpenScan) >= intervalMs) await scanOpenLicensedVideos();
