@@ -1000,9 +1000,10 @@ app.post("/api/publish", async (req, res) => {
     uploadRequests[requestId] = { status: "in_progress", startedAt: new Date().toISOString() };
     persistState();
 
-    const picked = chooseTopic();
+    const requestedTopic = String(req.body.topic || "").trim().slice(0, 180);
+    const picked = requestedTopic ? { category: "موضوع داغ", topic: requestedTopic } : chooseTopic();
     const research = await researchTopic(picked.topic);
-    const script = buildShortScript(picked.topic, research);
+    const script = await buildProfessionalVideoScript(picked.topic, research);
     if (!script || !research?.url) {
       uploadRequests[requestId] = { status: "failed", reason: "research_unavailable", finishedAt: new Date().toISOString() };
       persistState();
