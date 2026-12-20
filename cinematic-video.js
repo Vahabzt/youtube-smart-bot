@@ -114,19 +114,67 @@ function makeOverlay(plan, section, index, total, credit) {
   return canvas.toBuffer("image/png");
 }
 
-async function validateVideo(file) {
+function makeLandscapeOverlay(plan, section, index, total, credit) {
+  const width = 1280, height = 720;
+  const canvas = createCanvas(width, height), ctx = canvas.getContext("2d");
+  const shade = ctx.createLinearGradient(0, 0, 0, height);
+  shade.addColorStop(0, "rgba(3,10,20,.78)");
+  shade.addColorStop(.42, "rgba(3,10,20,.08)");
+  shade.addColorStop(1, "rgba(3,10,20,.88)");
+  ctx.fillStyle = shade; ctx.fillRect(0, 0, width, height);
+  ctx.direction = "rtl"; ctx.textAlign = "right";
+  ctx.fillStyle = "#f4d28a"; ctx.font = 'bold 30px "Noto Naskh Arabic"';
+  ctx.fillText("دانستنی‌های ایران", width - 58, 62);
+  ctx.fillStyle = "#fff";
+  const heading = index === 0 ? (plan.topic || section.section) : section.section;
+  const headingRows = wrapRtl(ctx, heading, width - 116, 'bold 48px "Noto Naskh Arabic"', 2);
+  headingRows.forEach((row, i) => ctx.fillText(row, width - 58, 145 + i * 58));
+  ctx.fillStyle = "rgba(5,13,25,.82)";
+  ctx.beginPath(); ctx.roundRect(44, height - 220, width - 88, 150, 22); ctx.fill();
+  ctx.strokeStyle = "rgba(244,210,138,.72)"; ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.roundRect(44, height - 220, width - 88, 150, 22); ctx.stroke();
+  ctx.fillStyle = "#fff";
+  const bodyRows = wrapRtl(ctx, section.text, width - 150, 'bold 29px "Noto Naskh Arabic"', 3);
+  bodyRows.forEach((row, i) => ctx.fillText(row, width - 78, height - 169 + i * 42));
+  if (credit) {
+    ctx.direction = "ltr"; ctx.textAlign = "left";
+    ctx.fillStyle = "rgba(255,255,255,.82)";
+    ctx.font = "12px sans-serif";
+    const attribution = [credit.artist, credit.license, credit.source].filter(Boolean).join(" | ");
+    ctx.fillText(attribution.slice(0, 150), 54, height - 48);
+  }
+  ctx.fillStyle = "rgba(255,255,255,.25)"; ctx.fillRect(54, height - 34, width - 108, 5);
+  ctx.fillStyle = "#f4d28a"; ctx.fillRect(54, height - 34, (width - 108) * ((index + 1) / total), 5);
+  return canvas.toBuffer("image/png");
+}
+
+async function getMediaDuration(file) {
+  const result = await run(ffmpeg, ["-i", file, "-f", "null", "-"], { timeout: 90000, maxBuffer: 2 * 1024 * 1024 });
+  const match = String(result.stderr || "").match(/Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)/);
+  if (!match) throw new Error("Quality gate: could not read media duration.");
+  return Number(match[1]) * 3600 + Number(match[2]) * 60 + Number(match[3]);
+}
+
+async function validateVideo(file, durationLimits = null) {
   const stat = await fs.promises.stat(file);
   if (stat.size < 180000) throw new Error("Quality gate: rendered video is unexpectedly small.");
   await run(ffmpeg, ["-v", "error", "-i", file, "-f", "null", "-"], { timeout: 90000, maxBuffer: 2 * 1024 * 1024 });
-  return { bytes: stat.size, decoded: true };
+  const duration = await getMediaDuration(file);
+  if (durationLimits && (duration < durationLimits.min || duration > durationLimits.max)) {
+    throw new Error("Quality gate: long-form video duration is " + Math.round(duration) + " seconds; expected 510-690 seconds.");
+  }
+  return { bytes: stat.size, decoded: true, durationSeconds: Math.round(duration) };
 }
 
 async function createCinematicVideo(plan) {
   await ensureFont();
   const dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), "yt-cinematic-"));
   try {
+    const landscape = plan.format === "long-form";
+    const width = landscape ? 1280 : W;
+    const height = landscape ? 720 : H;
     const sections = (plan.script || []).filter(s => String(s.text || "").trim());
-    if (sections.length < 3) throw new Error("Quality gate: a complete 3-part script is required.");
+    if (sections.length < (landscape ? 10 : 3)) throw new Error("Quality gate: long-form needs at least 10 scenes; short-form needs 3.");
     const segments = [], credits = [], used = new Set();
     for (let i = 0; i < sections.length; i++) {
       const section = sections[i];
@@ -141,7 +189,7 @@ async function createCinematicVideo(plan) {
       credits.push(item);
 
       const audioPath = path.join(dir, "voice-" + i + ".mp3");
-      const narrationText = String(section.text).slice(0, 900);
+      const narrationText = String(section.text).slice(0, 1100);
       let voice;
       if (process.env.FISH_API_KEY) {
         voice = await fetch("https://api.fish.audio/v1/tts", {
@@ -164,14 +212,22 @@ async function createCinematicVideo(plan) {
       await fs.promises.writeFile(audioPath, audioBytes);
 
       const overlayPath = path.join(dir, "overlay-" + i + ".png");
-      await fs.promises.writeFile(overlayPath, makeOverlay(plan, section, i, sections.length, item.license));
-      const duration = clamp(Number(section.seconds) || (i === 0 ? 6 : 12), 6, 22);
+      await fs.promises.writeFile(overlayPath, landscape
+        ? makeLandscapeOverlay(plan, section, i, sections.length, item)
+        : makeOverlay(plan, section, i, sections.length, item.license));
+      const audioDuration = landscape ? await getMediaDuration(audioPath) : null;
+      if (landscape && (audioDuration < 8 || audioDuration > 100)) {
+        throw new Error("Quality gate: narration scene duration is outside the safe 8-100 second range.");
+      }
+      const duration = landscape
+        ? audioDuration
+        : clamp(Number(section.seconds) || (i === 0 ? 6 : 12), 6, 22);
       const output = path.join(dir, "scene-" + i + ".mp4");
       const drift = i % 2 === 0
         ? "x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)'"
         : "x='iw/2-(iw/zoom/2)+12*sin(on/35)':y='ih/2-(ih/zoom/2)-10*sin(on/48)'";
-      const filter = "[0:v]scale=" + W + ":" + H + ":force_original_aspect_ratio=increase,crop=" + W + ":" + H +
-        ",zoompan=z='min(zoom+0.0009,1.18)':" + drift + ":d=1:s=" + W + "x" + H + ":fps=" + FPS +
+      const filter = "[0:v]scale=" + width + ":" + height + ":force_original_aspect_ratio=increase,crop=" + width + ":" + height +
+        ",zoompan=z='min(zoom+0.0009,1.18)':" + drift + ":d=1:s=" + width + "x" + height + ":fps=" + FPS +
         ",eq=contrast=1.06:saturation=1.12:brightness=0.01,setsar=1,format=yuv420p[bg];" +
         "[bg][1:v]overlay=0:0:format=auto,fade=t=in:st=0:d=0.45,fade=t=out:st=" + Math.max(0.5, duration - 0.55) + ":d=0.5[v];" +
         "[2:a]loudnorm=I=-16:TP=-1.5:LRA=11,afade=t=in:st=0:d=0.15,afade=t=out:st=" + Math.max(0.5, duration - 0.35) + ":d=0.3[a]";
@@ -189,13 +245,15 @@ async function createCinematicVideo(plan) {
     if (credits.length < 3) throw new Error("Quality gate: at least three distinct documentary visuals are required.");
     const list = path.join(dir, "concat.txt");
     await fs.promises.writeFile(list, segments.map(p => "file '" + p.replace(/'/g, "'\\''") + "'").join("\n"));
-    const finalFile = path.join(dir, "danestaniha-iran-short.mp4");
+    const finalFile = path.join(dir, landscape ? "danestaniha-iran-long.mp4" : "danestaniha-iran-short.mp4");
     await run(ffmpeg, ["-y", "-f", "concat", "-safe", "0", "-i", list, "-c", "copy", "-movflags", "+faststart", finalFile],
       { timeout: 90000, maxBuffer: 4 * 1024 * 1024 });
-    const quality = await validateVideo(finalFile);
+    const quality = await validateVideo(finalFile, landscape ? { min: 510, max: 690 } : null);
     return {
       dir, file: finalFile, hasNarration: true, voice: "fa-IR-FaridNeural",
-      visualStyle: "Vertical documentary edit with distinct Commons photos, cinematic camera motion, color grading, Persian title cards, narration normalization and fades",
+      visualStyle: landscape
+        ? "16:9 horizontal documentary with distinct Wikimedia Commons visuals, cinematic camera motion, Persian title cards, normalized narration and fades"
+        : "Vertical documentary edit with distinct Commons photos, cinematic camera motion, color grading, Persian title cards, narration normalization and fades",
       quality, credits
     };
   } catch (error) {
