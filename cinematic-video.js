@@ -143,7 +143,7 @@ async function createCinematicVideo(plan) {
       const duration = Math.max(5, Math.min(18, Number(section.seconds) || 10));
       const output = path.join(dir, "segment-" + i + ".mp4");
       const filter = "[0:v]scale=" + W + ":" + H + ":force_original_aspect_ratio=increase,crop=" + W + ":" + H +
-        ",zoompan=z='min(zoom+0.00055,1.12)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=" + Math.round(duration * 24) +
+        ",zoompan=z='min(zoom+0.00055,1.12)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=" + 1 +
         ":s=" + W + "x" + H + ":fps=24,setsar=1,format=yuv420p[bg];[bg][1:v]overlay=0:0:format=auto,fade=t=in:st=0:d=0.35,fade=t=out:st=" + Math.max(0, duration - 0.4) + ":d=0.4[v]";
       await run(ffmpeg, [
         "-y", "-loop", "1", "-t", String(duration), "-i", imagePath,
