@@ -1019,7 +1019,7 @@ async function researchLongFormTopic(topic) {
   if (!page || extract.length < 2500) throw new Error("Long-form research requires a detailed source article (at least 2,500 characters).");
   return {
     title: page.title,
-    extract: extract.slice(0, 18000),
+    extract: extract.slice(0, 10000),
     url: "https://fa.wikipedia.org/?curid=" + page.pageid,
     source: "Wikipedia Persian full article"
   };
@@ -1034,7 +1034,7 @@ async function buildLongFormVideoScript(topic, research) {
       body: JSON.stringify({
         model: "openai/gpt-oss-120b",
         temperature: 0.25,
-        max_completion_tokens: 12000,
+        max_completion_tokens: 6000,
         response_format: { type: "json_object" },
         messages: [
           { role: "system", content: "تو نویسنده مستند بلند فارسی برای کانال دانستنی‌های ایران هستی. فقط یک شیء JSON معتبر با کلید sections برگردان. سناریو دقیقاً ۱۲ بخش پیوسته داشته باشد و هر بخش کلیدهای section و text داشته باشد. متن گفتاری و روان، مجموعاً ۱۴۰۰ تا ۱۵۵۰ کلمه فارسی باشد. هر بخش حدود ۱۱۵ تا ۱۳۰ کلمه باشد. فقط از اطلاعات منبع استفاده کن و هیچ تاریخ، عدد، نام، علت یا نقل‌قولی را نساز. شروع قلاب صادقانه، میانه توضیحی و پایان جمع‌بندی و دعوت طبیعی به دنبال‌کردن کانال داشته باشد. از تکرار و حاشیه‌روی پرهیز کن. JSON را کامل ببند و هیچ متن دیگری خارج از JSON ننویس." },
