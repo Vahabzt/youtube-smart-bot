@@ -422,6 +422,7 @@ function normalizeTopic(value) {
 }
 async function generateFreshTopic() {
   const known = new Set([...recentTopics, ...contentQueue.map(item => item.topic)].map(normalizeTopic));
+  const allowedCategories = new Set(topicPool.map(group => group.category));
   if (process.env.GROQ_API_KEY) {
     for (let attempt = 0; attempt < 3; attempt++) {
       const response = await fetch("https://api.groq.com/openai/v1/chat/completions", {
@@ -447,8 +448,10 @@ async function generateFreshTopic() {
         const cleaned = raw.replace(/\`\`\`json/gi, "").replace(/\`\`\`/g, "").trim();
         const parsed = JSON.parse(cleaned);
         const topic = String(parsed.topic || "").trim().slice(0, 180);
-        const category = String(parsed.category || "دانستنی‌های ایران").trim().slice(0, 80);
-        if (topic.length >= 8 && !known.has(normalizeTopic(topic))) return { topic, category, source: "AI" };
+        const category = String(parsed.category || "").trim().slice(0, 80);
+        if (topic.length >= 8 && allowedCategories.has(category) && !known.has(normalizeTopic(topic))) {
+          return { topic, category, source: "AI" };
+        }
       } catch (_) {}
     }
   }
