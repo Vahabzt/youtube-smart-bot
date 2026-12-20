@@ -71,7 +71,9 @@ function loadPersistentState() {
       autoUploadAuthorized: saved.autoUploadAuthorized === true,
       chatHistory: Array.isArray(saved.chatHistory) ? saved.chatHistory.slice(-40) : [],
       growthOpportunities: Array.isArray(saved.growthOpportunities) ? saved.growthOpportunities.slice(0, 60) : [],
-      lastGrowthScanAt: typeof saved.lastGrowthScanAt === "string" ? saved.lastGrowthScanAt : null
+      lastGrowthScanAt: typeof saved.lastGrowthScanAt === "string" ? saved.lastGrowthScanAt : null,
+      growthInsights: Array.isArray(saved.growthInsights) ? saved.growthInsights.slice(0, 30) : [],
+      lastAnalyticsScanAt: typeof saved.lastAnalyticsScanAt === "string" ? saved.lastAnalyticsScanAt : null
     };
   } catch (error) {
     if (error.code !== "ENOENT") console.warn("Persistent state could not be loaded:", error.message);
@@ -114,7 +116,9 @@ function persistState() {
     autoUploadAuthorized,
     chatHistory: chatHistory.slice(-40),
     growthOpportunities: typeof growthOpportunities !== "undefined" ? growthOpportunities.slice(0, 60) : (persistentState.growthOpportunities || []),
-    lastGrowthScanAt: typeof lastGrowthScanAt !== "undefined" ? lastGrowthScanAt : persistentState.lastGrowthScanAt
+    lastGrowthScanAt: typeof lastGrowthScanAt !== "undefined" ? lastGrowthScanAt : persistentState.lastGrowthScanAt,
+    growthInsights: typeof growthInsights !== "undefined" ? growthInsights.slice(0, 30) : (persistentState.growthInsights || []),
+    lastAnalyticsScanAt: typeof lastAnalyticsScanAt !== "undefined" ? lastAnalyticsScanAt : persistentState.lastAnalyticsScanAt
   };
   const temporary = stateFile + ".tmp";
   persistentFs.writeFileSync(temporary, JSON.stringify(state), { mode: 0o600 });
@@ -177,7 +181,7 @@ app.get("/auth/google", (_req, res) => {
     access_type: "offline",
     prompt: "consent",
     state: pendingState,
-    scope: ["https://www.googleapis.com/auth/youtube.upload", "https://www.googleapis.com/auth/youtube.readonly"]
+    scope: ["https://www.googleapis.com/auth/youtube.upload", "https://www.googleapis.com/auth/youtube.readonly", "https://www.googleapis.com/auth/yt-analytics.readonly"]
   });
   res.redirect(url);
 });
@@ -303,6 +307,9 @@ const chatHistory = persistentState.chatHistory || [];
 const growthOpportunities = persistentState.growthOpportunities || [];
 let lastGrowthScanAt = persistentState.lastGrowthScanAt || null;
 let growthScanBusy = false;
+const growthInsights = persistentState.growthInsights || [];
+let lastAnalyticsScanAt = persistentState.lastAnalyticsScanAt || null;
+let analyticsScanBusy = false;
 async function researchTopic(topic) {
   const headers = { "User-Agent": "YouTubeSmartBot/1.0 (educational channel; contact: support@example.com)" };
   const searchTerm = String(topic).replace(/[؟?]/g, "").trim();
@@ -725,6 +732,7 @@ function startTopicScheduler() {
     await scanTrendingClips();
     if (!last || Date.now() - last >= intervalMs) await addScheduledTopic();
     await scanGrowthOpportunities(false);
+    await scanChannelAnalytics(false);
     const lastOpenScan = trendClips.find(item => item.source === "Wikimedia Commons")?.discoveredAt;
     if (!lastOpenScan || Date.now() - Date.parse(lastOpenScan) >= intervalMs) await scanOpenLicensedVideos();
     // Do not auto-upload raw third-party clips: only edited, quality-checked original videos are auto-published.
@@ -1164,6 +1172,88 @@ async function scanGrowthOpportunities(force = false) {
     return { scanned: false, reason: "source_unavailable" };
   } finally { growthScanBusy = false; }
 }
+
+async function scanChannelAnalytics(force = false) {
+  const intervalMs = 24 * 60 * 60 * 1000;
+  if (!savedTokens) return { scanned: false, reason: "google_not_connected" };
+  if (analyticsScanBusy) return { scanned: false, reason: "busy" };
+  if (!force && lastAnalyticsScanAt && Date.now() - Date.parse(lastAnalyticsScanAt) < intervalMs) {
+    return { scanned: false, reason: "interval_not_elapsed" };
+  }
+  analyticsScanBusy = true;
+  try {
+    const analytics = google.youtubeAnalytics({ version: "v2", auth: oauth2Client });
+    const end = new Date(Date.now() - 24 * 60 * 60 * 1000);
+    const start = new Date(end.getTime() - 27 * 24 * 60 * 60 * 1000);
+    const iso = d => d.toISOString().slice(0, 10);
+    const report = await analytics.reports.query({
+      ids: "channel==MINE",
+      startDate: iso(start),
+      endDate: iso(end),
+      metrics: "views,estimatedMinutesWatched,averageViewDuration,subscribersGained,likes,comments,shares",
+      dimensions: "video",
+      sort: "-views",
+      maxResults: 20
+    });
+    const headers = (report.data.columnHeaders || []).map(x => x.name);
+    const rows = (report.data.rows || []).map(row => Object.fromEntries(headers.map((key, i) => [key, row[i]])));
+    const insights = [];
+    if (!rows.length) {
+      insights.push({ type: "data", text: "در بازه ۲۸ روزه هنوز داده تحلیلی قابل استفاده‌ای از یوتیوب دریافت نشد؛ بعد از افزایش بازدید دوباره بررسی می‌شود." });
+    } else {
+      const top = rows.slice(0, 5);
+      const totalViews = rows.reduce((sum, x) => sum + Number(x.views || 0), 0);
+      const totalSubs = rows.reduce((sum, x) => sum + Number(x.subscribersGained || 0), 0);
+      insights.push({ type: "summary", text: "در ۲۸ روز اخیر، ویدیوهای برتر گزارش‌شده " + totalViews + " بازدید و " + totalSubs + " مشترک جذب‌شده داشته‌اند." });
+      for (const item of top) {
+        const avg = Number(item.averageViewDuration || 0);
+        const views = Number(item.views || 0);
+        const subs = Number(item.subscribersGained || 0);
+        insights.push({
+          type: "top_video",
+          videoId: item.video,
+          title: item.video,
+          views,
+          averageViewDurationSeconds: avg,
+          subscribersGained: subs,
+          text: "ویدیوی " + item.video + ": " + views + " بازدید، میانگین تماشا " + Math.round(avg) + " ثانیه و " + subs + " مشترک جذب‌شده."
+        });
+      }
+      const conversion = totalViews ? totalSubs / totalViews : 0;
+      insights.push({
+        type: "recommendation",
+        text: conversion < 0.002
+          ? "آزمون دعوت به دنبال‌کردن را در پایان ویدیوها بهتر کن؛ دعوت باید کوتاه، طبیعی و مرتبط با ارزش محتوای کانال باشد."
+          : "دعوت به دنبال‌کردن و موضوعات ویدیوهای موفق را حفظ کن و چند نسخه تازه با همان الگوی محتوایی آزمایش کن."
+      });
+    }
+    growthInsights.splice(0, growthInsights.length, ...insights);
+    lastAnalyticsScanAt = new Date().toISOString();
+    persistState();
+    console.log("Channel analytics learning scan completed:", rows.length, "video rows.");
+    return { scanned: true, videos: rows.length, lastScanAt: lastAnalyticsScanAt, insights };
+  } catch (error) {
+    const message = String(error.message || "");
+    console.warn("Channel analytics scan failed:", message);
+    return { scanned: false, reason: /scope|insufficient|forbidden|403/i.test(message) ? "analytics_scope_required" : "analytics_unavailable" };
+  } finally {
+    analyticsScanBusy = false;
+  }
+}
+app.get("/api/growth-insights", (_req, res) => {
+  res.json({
+    channel: "دانستنی‌های ایران",
+    source: "YouTube Analytics API",
+    period: "آخرین ۲۸ روز کامل",
+    automaticLearning: true,
+    scanIntervalHours: 24,
+    lastScanAt: lastAnalyticsScanAt,
+    count: growthInsights.length,
+    items: growthInsights,
+    note: "برای دریافت آمار تحلیلی، یک‌بار اتصال گوگل را پس از افزودن دسترسی Analytics دوباره تأیید کن."
+  });
+});
+
 app.get("/api/growth-opportunities", (_req, res) => {
   res.json({
     channel: "دانستنی‌های ایران",
