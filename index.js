@@ -1297,6 +1297,13 @@ async function scanChannelAnalytics(force = false) {
     analyticsScanBusy = false;
   }
 }
+app.post("/api/growth-insights/scan", async (_req, res) => {
+  const result = await scanChannelAnalytics(true);
+  if (!result.scanned && result.reason === "google_not_connected") return res.status(401).json({ error: "ابتدا اتصال گوگل/یوتیوب را برقرار کن." });
+  if (!result.scanned) return res.status(503).json({ error: result.reason === "analytics_scope_required" ? "دسترسی YouTube Analytics نیاز به تأیید دوباره اتصال گوگل دارد." : "دریافت آمار تحلیلی فعلاً ممکن نشد." , reason: result.reason });
+  res.json(result);
+});
+
 app.get("/api/growth-insights", (_req, res) => {
   res.json({
     channel: "جهان‌نما",
