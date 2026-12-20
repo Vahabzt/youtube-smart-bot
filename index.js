@@ -580,7 +580,10 @@ async function createShortVideo(plan) {
 app.get("/api/video", async (_req, res) => {
   let generated;
   try {
-    const picked = chooseTopic();
+    const requestedTopic = String(_req.query.topic || "").trim().slice(0, 180);
+    const picked = requestedTopic
+      ? { category: "درخواست کاربر", topic: requestedTopic }
+      : chooseTopic();
     const research = await researchTopic(picked.topic);
     const script = buildShortScript(picked.topic, research);
     if (!script || !research?.url) return res.status(422).json({ error: "برای این موضوع منبع معتبر پیدا نشد؛ ویدیو ساخته نشد." });
@@ -681,7 +684,13 @@ app.post("/api/chat", async (req, res) => {
   let reply = "";
   let actionUrl = null;
   try {
-    if (process.env.GROQ_API_KEY) {
+    if (/ویدیو|کلیپ|انیمیشن/.test(normalized) && /بساز|تولید|درست کن|آماده کن|ساخت/.test(normalized)) {
+      const topicMatch = message.match(/(?:درباره|راجع به|در مورد|از موضوع)\\s+(.+)/i);
+      const requestedTopic = topicMatch ? topicMatch[1].replace(/[.!؟?]+$/, "").trim().slice(0, 180) : "";
+      const topic = requestedTopic || chooseTopic().topic;
+      reply = "درخواست ساخت ویدیو ثبت شد. برای ساخت فایل MP4 روی لینک زیر بزن؛ ویدیو با گویندگی فارسی و تصویرهای مستند/صحنه‌های متحرک آماده می‌شود. هیچ آپلودی در یوتیوب انجام نمی‌شود.";
+      actionUrl = "/api/video?topic=" + encodeURIComponent(topic);
+    } else if (process.env.GROQ_API_KEY) {
       const messages = [
         { role: "system", content: "تو دستیار هوشمند فارسی‌زبان برنامه «ربات هوشمند» برای کانال «دانستنی‌های ایران» هستی. طبیعی، دقیق، مفید و شفاف پاسخ بده. می‌توانی درباره موضوعات عمومی گفتگو کنی، ایده و سناریو بسازی و درباره مدیریت کانال راهنمایی بدهی. هیچ‌گاه ادعا نکن کاری را در یوتیوب، Railway یا سرویس دیگری انجام داده‌ای مگر اینکه ابزار مربوطه واقعاً اجرا شده باشد. تو اجازه اجرای ابزار، انتشار، آپلود، خرید، پرداخت یا تغییر تنظیمات را نداری؛ برای چنین کارهایی فقط راهنمایی بده و تأیید صریح کاربر را لازم بدان. اگر مطمئن نیستی، صادقانه بگو. پاسخ را به فارسی و متناسب با پرسش کاربر بنویس." },
         ...chatHistory.slice(-12).map(item => ({ role: item.role === "assistant" ? "assistant" : "user", content: String(item.text || "").slice(0, 3000) })),
