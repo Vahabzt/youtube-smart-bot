@@ -73,11 +73,12 @@ function loadPersistentState() {
       growthOpportunities: Array.isArray(saved.growthOpportunities) ? saved.growthOpportunities.slice(0, 60) : [],
       lastGrowthScanAt: typeof saved.lastGrowthScanAt === "string" ? saved.lastGrowthScanAt : null,
       growthInsights: Array.isArray(saved.growthInsights) ? saved.growthInsights.slice(0, 30) : [],
-      lastAnalyticsScanAt: typeof saved.lastAnalyticsScanAt === "string" ? saved.lastAnalyticsScanAt : null
+      lastAnalyticsScanAt: typeof saved.lastAnalyticsScanAt === "string" ? saved.lastAnalyticsScanAt : null,
+      openUploadCooldownUntil: typeof saved.openUploadCooldownUntil === "string" ? saved.openUploadCooldownUntil : null
     };
   } catch (error) {
     if (error.code !== "ENOENT") console.warn("Persistent state could not be loaded:", error.message);
-    return { tokens: null, pendingState: null, recentTopics: [], contentQueue: [], lastScheduledTopicAt: null, uploadRequests: {}, autoUploadAuthorized: false, growthOpportunities: [], lastGrowthScanAt: null };
+    return { tokens: null, pendingState: null, recentTopics: [], contentQueue: [], lastScheduledTopicAt: null, uploadRequests: {}, autoUploadAuthorized: false, growthOpportunities: [], lastGrowthScanAt: null, openUploadCooldownUntil: null };
   }
 }
 const persistentState = loadPersistentState();
@@ -97,6 +98,10 @@ const oauth2Client = new google.auth.OAuth2(
 let savedTokens = persistentState.tokens;
 let pendingState = persistentState.pendingState;
 let autoUploadAuthorized = persistentState.autoUploadAuthorized === true;
+let openUploadCooldownUntil = persistentState.openUploadCooldownUntil ||
+  (persistentState.trendClips.some(item => item.source === "Wikimedia Commons" &&
+    item.status === "upload_failed" && /exceeded the number of videos|uploadLimitExceeded/i.test(String(item.lastError || "")))
+    ? new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString() : null);
 
 function persistState() {
   const encryptedTokens = savedTokens ? encryptTokens(savedTokens) : null;
@@ -118,7 +123,8 @@ function persistState() {
     growthOpportunities: typeof growthOpportunities !== "undefined" ? growthOpportunities.slice(0, 60) : (persistentState.growthOpportunities || []),
     lastGrowthScanAt: typeof lastGrowthScanAt !== "undefined" ? lastGrowthScanAt : persistentState.lastGrowthScanAt,
     growthInsights: typeof growthInsights !== "undefined" ? growthInsights.slice(0, 30) : (persistentState.growthInsights || []),
-    lastAnalyticsScanAt: typeof lastAnalyticsScanAt !== "undefined" ? lastAnalyticsScanAt : persistentState.lastAnalyticsScanAt
+    lastAnalyticsScanAt: typeof lastAnalyticsScanAt !== "undefined" ? lastAnalyticsScanAt : persistentState.lastAnalyticsScanAt,
+    openUploadCooldownUntil
   };
   const temporary = stateFile + ".tmp";
   persistentFs.writeFileSync(temporary, JSON.stringify(state), { mode: 0o600 });
@@ -642,6 +648,9 @@ async function scanOpenLicensedVideos() {
   } finally { openMediaBusy.value = false; }
 }
 async function uploadOneOpenLicensedVideo() {
+  if (openUploadCooldownUntil && Date.now() < Date.parse(openUploadCooldownUntil)) {
+    return { uploaded: false, reason: "youtube_upload_quota_cooldown", retryAfter: openUploadCooldownUntil };
+  }
   if (!autoUploadAuthorized || !savedTokens) {
     console.log("Public trending Short skipped:", autoUploadAuthorized ? "Google account disconnected" : "upload authorization not stored");
     return { uploaded: false, reason: "upload_not_authorized_or_google_disconnected" };
@@ -679,8 +688,15 @@ async function uploadOneOpenLicensedVideo() {
     persistState();
     return { uploaded: true, videoId: result.data.id, title: item.title };
   } catch (e) {
-    item.status = "upload_failed";
     item.lastError = String(e.message || "upload failed").slice(0, 250);
+    if (/exceeded the number of videos|uploadLimitExceeded/i.test(item.lastError)) {
+      openUploadCooldownUntil = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
+      item.status = "license_verified";
+      persistState();
+      console.warn("YouTube upload quota reached; open-license uploads paused until", openUploadCooldownUntil);
+      return { uploaded: false, reason: "youtube_upload_quota_cooldown", retryAfter: openUploadCooldownUntil };
+    }
+    item.status = "upload_failed";
     persistState();
     console.warn("Open-license upload failed:", e.message);
     return { uploaded: false, reason: "upload_failed" };
