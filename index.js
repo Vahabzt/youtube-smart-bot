@@ -666,7 +666,7 @@ async function uploadOneTrendingOriginalShort() {
   const previous = uploadRequests[requestId];
   if (previous) {
     console.log("Private trending Short already attempted today:", previous.status, previous.response?.videoId || "");
-    if (previous.status === "uploaded_private") return { uploaded: true, ...(previous.response || {}) };
+    if (["uploaded_private", "uploaded_public"].includes(previous.status)) return { uploaded: true, ...(previous.response || {}) };
     return { uploaded: false, reason: "already_attempted_today", previousStatus: previous.status };
   }
   const candidate = trendClips.find(item => item.status === "rights_check_required" && item.trendTerm);
@@ -1060,7 +1060,7 @@ app.post("/api/publish", async (req, res) => {
     requestId = String(req.body.requestId || "");
     if (!/^[a-zA-Z0-9_-]{12,100}$/.test(requestId)) return res.status(400).json({ error: "A valid unique requestId is required." });
     const previous = uploadRequests[requestId];
-    if (previous?.status === "uploaded_private") return res.status(200).json(previous.response);
+    if (["uploaded_private", "uploaded_public"].includes(previous?.status)) return res.status(200).json(previous.response);
     if (previous) return res.status(409).json({ error: "This upload request was already started or failed; it will not be repeated.", requestStatus: previous.status });
     uploadRequests[requestId] = { status: "in_progress", startedAt: new Date().toISOString() };
     persistState();
