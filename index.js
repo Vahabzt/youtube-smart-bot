@@ -160,6 +160,85 @@ app.get("/public-feed", async (req, res) => {
   }
 });
 
+
+const topicPool = [
+  { category: "تاریخ ایران", topics: ["چرا تخت جمشید ساخته شد؟", "راه ابریشم چه نقشی در ایران داشت؟", "زندگی روزمره در ایران باستان چگونه بود؟", "قدیمی‌ترین شهرهای ایران کدام‌اند؟"] },
+  { category: "دانستنی‌های ایران", topics: ["قنات چگونه آب را به دل کویر می‌رساند؟", "بادگیرهای ایرانی چطور خانه را خنک می‌کردند؟", "دریاچه ارومیه چرا اهمیت دارد؟", "جنگل‌های هیرکانی چه ویژگی خاصی دارند؟"] },
+  { category: "فرهنگ و معماری", topics: ["راز معماری خانه‌های کویری چیست؟", "چرا گنبدهای ایرانی کاشی‌کاری می‌شوند؟", "قدمت نوروز به کجا می‌رسد؟", "چرا بازارهای قدیمی ایران سرپوشیده‌اند؟"] },
+  { category: "طبیعت و جغرافیا", topics: ["چرا ایران چهار فصل متفاوت دارد؟", "بلندترین قله‌های ایران چه ویژگی‌هایی دارند؟", "غارهای نمکی ایران چگونه شکل می‌گیرند؟", "جزیره هرمز چرا رنگارنگ است؟"] }
+];
+const recentTopics = [];
+function chooseTopic() {
+  const choices = topicPool.flatMap(group => group.topics.map(topic => ({ topic, category: group.category })))
+    .filter(item => !recentTopics.includes(item.topic));
+  const chosen = choices[Math.floor(Math.random() * choices.length)] || { topic: "شگفتی‌های ایران", category: "دانستنی‌های ایران" };
+  recentTopics.unshift(chosen.topic);
+  recentTopics.splice(20);
+  return chosen;
+}
+app.get("/api/idea", async (_req, res) => {
+  try {
+    const picked = chooseTopic();
+    const searchTerm = encodeURIComponent(picked.topic.replace(/[؟?]/g, ""));
+    const response = await fetch("https://fa.wikipedia.org/api/rest_v1/page/summary/" + searchTerm, {
+      headers: { "User-Agent": "YouTubeSmartBot/1.0 (educational channel)" }
+    });
+    let research = null;
+    if (response.ok) {
+      const data = await response.json();
+      research = { title: data.title, extract: data.extract, url: data.content_urls?.desktop?.page };
+    }
+    res.json({
+      channel: "دانستنی‌های ایران",
+      format: "YouTube Shorts",
+      category: picked.category,
+      topic: picked.topic,
+      research,
+      status: research?.extract ? "idea_ready" : "topic_selected_research_unavailable",
+      note: "موضوع به‌صورت خودکار انتخاب شده؛ پیش از انتشار، صحت متن و منبع باید بازبینی شود."
+    });
+  } catch (error) {
+    console.error("Idea generation failed:", error.message);
+    res.status(502).json({ error: "موضوع انتخاب شد اما دریافت منبع پژوهشی ناموفق بود." });
+  }
+});
+app.get("/api/script", async (_req, res) => {
+  try {
+    const picked = chooseTopic();
+    const searchTerm = encodeURIComponent(picked.topic.replace(/[؟?]/g, ""));
+    const response = await fetch("https://fa.wikipedia.org/api/rest_v1/page/summary/" + searchTerm, {
+      headers: { "User-Agent": "YouTubeSmartBot/1.0 (educational channel)" }
+    });
+    let research = null;
+    if (response.ok) {
+      const data = await response.json();
+      research = { title: data.title, extract: data.extract, url: data.content_urls?.desktop?.page };
+    }
+    const fact = research?.extract || "برای این موضوع هنوز منبع پژوهشی خودکار در دسترس نیست؛ متن نباید بدون بررسی ساخته یا منتشر شود.";
+    const script = [
+      "قلاب آغازین: تا حالا به این فکر کردی که " + picked.topic,
+      "بدنه: " + fact,
+      "جمع‌بندی: این هم یکی از دانستنی‌های شگفت‌انگیز درباره ایران بود.",
+      "دعوت به تعامل: اگر از این دانستنی‌ها خوشت می‌آید، کانال دانستنی‌های ایران را دنبال کن."
+    ];
+    res.json({
+      channel: "دانستنی‌های ایران",
+      format: "YouTube Shorts",
+      durationTargetSeconds: 45,
+      category: picked.category,
+      topic: picked.topic,
+      script,
+      source: research?.url || null,
+      readyForReview: !!research?.extract,
+      publishingEnabled: false,
+      publishingBlocker: "اتصال رسمی Google OAuth و زیرساخت تولید فایل ویدیویی/گویندگی هنوز تنظیم نشده است."
+    });
+  } catch (error) {
+    console.error("Script generation failed:", error.message);
+    res.status(502).json({ error: "ساخت متن ناموفق بود." });
+  }
+});
+
 app.listen(process.env.PORT || 3000, () => {
   console.log(`YouTube Smart Bot listening on port ${process.env.PORT || 3000}`);
 });
