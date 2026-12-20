@@ -414,14 +414,19 @@ async function createShortVideo(plan) {
   try {
     const sections = plan.script;
     const audioFiles = [];
-    // Persian spoken narration is mandatory: never silently return a muted video.
+    // NestAPI documents a Persian neural voice and direct MP3 streaming.
     for (let n = 0; n < sections.length; n++) {
-      const textPart = String(sections[n].text || "").slice(0, 190);
-      const ttsUrl = "https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl=fa&ttsspeed=0.92&q=" + encodeURIComponent(textPart);
-      const ttsResponse = await fetch(ttsUrl, {
-        headers: { "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/120 Safari/537.36" }
-      });
-      if (!ttsResponse.ok) throw new Error("Persian voice generation failed (HTTP " + ttsResponse.status + ").");
+      const textPart = String(sections[n].text || "").slice(0, 450);
+      const ttsUrl = new URL("https://open.nestapi.ir/apis-1/text-to-speech");
+      ttsUrl.searchParams.set("text", textPart);
+      ttsUrl.searchParams.set("voice", "fa-IR-FaridNeural");
+      ttsUrl.searchParams.set("stream", "true");
+      ttsUrl.searchParams.set("format", "mp3");
+      const ttsResponse = await fetch(ttsUrl, { signal: AbortSignal.timeout(60000) });
+      if (!ttsResponse.ok) {
+        const detail = (await ttsResponse.text()).slice(0, 250);
+        throw new Error("Persian voice generation failed (HTTP " + ttsResponse.status + "): " + detail);
+      }
       const audioBuffer = Buffer.from(await ttsResponse.arrayBuffer());
       if (audioBuffer.length < 1000) throw new Error("Persian voice service returned an empty audio segment.");
       const audioPath = path.join(dir, "voice" + n + ".mp3");
