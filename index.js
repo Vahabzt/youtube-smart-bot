@@ -167,6 +167,19 @@ app.get("/health", (_req, res) => {
     status: "online",
     googleConfigured: required.every(k => !!process.env[k]),
     connected: !!savedTokens,
+    publishingAuthorized: autoUploadAuthorized,
+    scheduler: {
+      active: true,
+      intervalHours: 2,
+      lastTopicAddedAt: lastScheduledTopicAt,
+      queuedTopics: contentQueue.length,
+      lastTrendScanAt
+    },
+    videoPipeline: {
+      currentFormat: "short-form",
+      tenMinuteLongFormReady: false,
+      note: "The current renderer and script builder are short-form; long-form publishing is not enabled."
+    },
     persistence: { enabled: true, storage: dataDir, stateFile: "bot-state.json", encryptedTokens: !!tokenEncryptionKey }
   });
 });
@@ -639,7 +652,7 @@ async function uploadOneOpenLicensedVideo() {
       media: { body: persistentFs.createReadStream(filePath), mimeType: item.mime },
       notifySubscribers: false
     });
-    item.status = "uploaded_private";
+    item.status = result.data.status?.privacyStatus === "public" ? "uploaded_public" : "uploaded_private";
     item.youtubeVideoId = result.data.id;
     item.uploadedAt = new Date().toISOString();
     persistState();
