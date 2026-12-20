@@ -991,14 +991,22 @@ async function buildProfessionalVideoScript(topic, research) {
   const fallback = buildShortScript(topic, research);
   if (!process.env.GROQ_API_KEY || !research?.extract) return fallback;
   try {
+    // Feed the latest measured channel-learning rules back into the next script.
+    const learning = Array.isArray(growthInsights) ? growthInsights.find(x => x && x.type === "ai_learning") : null;
+    const learnedRules = learning
+      ? [...(learning.productionRules || []), ...(learning.nextExperiments || [])].map(x => String(x).slice(0, 220)).slice(0, 6)
+      : [];
+    const learningContext = learnedRules.length
+      ? "یادگیری‌های قبلی مبتنی بر آمار واقعی کانال؛ فقط در صورت سازگاری با موضوع اجرا کن:\\n- " + learnedRules.join("\\n- ")
+      : "هنوز یادگیری معتبر کافی از آمار کانال وجود ندارد؛ از اصول عمومی روایت جذاب و دقیق استفاده کن.";
     const response = await fetch("https://api.groq.com/openai/v1/chat/completions", {
       method: "POST",
       headers: { "Authorization": "Bearer " + process.env.GROQ_API_KEY, "Content-Type": "application/json" },
       body: JSON.stringify({
         model: "openai/gpt-oss-120b", temperature: 0.65, max_completion_tokens: 1800,
         messages: [
-          { role: "system", content: "تو نویسنده و کارگردان حرفه‌ای ویدیوهای مستند کوتاه فارسی برای کانال دانستنی‌های ایران هستی. فقط JSON معتبر برگردان، بدون markdown. متن‌ها گفتاری، جذاب و دقیق باشند و هیچ واقعیتی خارج از منبع پژوهش اختراع نکن. دقیقاً 4 بخش به ترتیب قلاب، زمینه، کشف اصلی، پایان بساز. هر بخش دارای section و seconds و text باشد. مجموع زمان حدود 45 تا 55 ثانیه و هر بخش 8 تا 16 ثانیه باشد. پایان دعوت کوتاه به دنبال‌کردن کانال داشته باشد." },
-          { role: "user", content: "موضوع: " + topic + "\nمنبع پژوهش: " + research.extract.slice(0, 5000) + "\nساختار JSON شامل کلید sections و چهار شیء با کلیدهای section، seconds و text باشد." }
+          { role: "system", content: "تو نویسنده و کارگردان حرفه‌ای ویدیوهای مستند کوتاه فارسی برای کانال دانستنی‌های ایران هستی. فقط JSON معتبر برگردان، بدون markdown. متن‌ها گفتاری، جذاب و دقیق باشند و هیچ واقعیتی خارج از منبع پژوهش اختراع نکن. دقیقاً 4 بخش به ترتیب قلاب، زمینه، کشف اصلی، پایان بساز. هر بخش دارای section و seconds و text باشد. مجموع زمان حدود 45 تا 55 ثانیه و هر بخش 8 تا 16 ثانیه باشد. پایان دعوت کوتاه به دنبال‌کردن کانال داشته باشد. داده‌های تحلیلی فقط راهنمای آزمایش‌اند و تضمین موفقیت نیستند؛ از ادعاهای گمراه‌کننده، تحریک‌آمیز و اغراق‌آمیز پرهیز کن." },
+          { role: "user", content: "موضوع: " + topic + "\\nمنبع پژوهش: " + research.extract.slice(0, 5000) + "\\n" + learningContext + "\\nساختار JSON شامل کلید sections و چهار شیء با کلیدهای section، seconds و text باشد." }
         ]
       }),
       signal: AbortSignal.timeout(25000)
