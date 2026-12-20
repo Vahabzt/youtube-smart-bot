@@ -340,15 +340,23 @@ async function createShortVideo(plan) {
   try {
     const sections = plan.script;
     const audioParts = [];
+    let narrationAvailable = true;
     for (const section of sections) {
       const textPart = String(section.text || "").slice(0, 190);
       const ttsUrl = "https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl=fa&ttsspeed=1&q=" + encodeURIComponent(textPart);
-      const ttsResponse = await fetch(ttsUrl, { headers: { "User-Agent": "Mozilla/5.0" } });
-      if (!ttsResponse.ok) throw new Error("Persian voice service returned HTTP " + ttsResponse.status);
-      audioParts.push(Buffer.from(await ttsResponse.arrayBuffer()));
+      try {
+        const ttsResponse = await fetch(ttsUrl, { headers: { "User-Agent": "Mozilla/5.0" } });
+        if (!ttsResponse.ok) throw new Error("Persian voice service returned HTTP " + ttsResponse.status);
+        audioParts.push(Buffer.from(await ttsResponse.arrayBuffer()));
+      } catch (voiceError) {
+        console.warn("Persian narration unavailable; creating caption-only video:", voiceError.message);
+        narrationAvailable = false;
+        audioParts.length = 0;
+        break;
+      }
     }
     const audioPath = path.join(dir, "voice.mp3");
-    await fs.promises.writeFile(audioPath, Buffer.concat(audioParts));
+    if (narrationAvailable && audioParts.length) await fs.promises.writeFile(audioPath, Buffer.concat(audioParts));
     const slides = [];
     for (let n = 0; n < sections.length; n++) {
       const slidePath = path.join(dir, "slide" + n + ".jpg");
@@ -359,12 +367,11 @@ async function createShortVideo(plan) {
     const duration = Math.max(12, sections.reduce((sum, s) => sum + Number(s.seconds || 10), 0));
     const args = [];
     for (let n = 0; n < slides.length; n++) args.push("-loop", "1", "-t", String(Number(sections[n].seconds || 10)), "-i", slides[n]);
-    args.push("-i", audioPath, "-filter_complex",
-      slides.map((_, n) => "[" + n + ":v]scale=1080:1920,setsar=1,format=yuv420p[v" + n + "]").join(";") + ";" +
-      slides.map((_, n) => "[v" + n + "]").join("") + "concat=n=" + slides.length + ":v=1:a=0[outv]",
-      "-map", "[outv]", "-map", slides.length + ":a", "-t", String(duration),
-      "-r", "30", "-c:v", "libx264", "-preset", "veryfast", "-crf", "24", "-c:a", "aac", "-b:a", "128k", "-shortest", "-movflags", "+faststart",
-      path.join(dir, "short.mp4"));
+    const filter = slides.map((_, n) => "[" + n + ":v]scale=1080:1920,setsar=1,format=yuv420p[v" + n + "]").join(";") + ";" +
+      slides.map((_, n) => "[v" + n + "]").join("") + "concat=n=" + slides.length + ":v=1:a=0[outv]";
+    args.push("-filter_complex", filter, "-map", "[outv]", "-t", String(duration),
+      "-r", "30", "-c:v", "libx264", "-preset", "veryfast", "-crf", "24", "-movflags", "+faststart");
+    if (narrationAvailable && audioParts.length) args.push("-i", audioPath, "-map", slides.length + ":a", "-c:a", "aac", "-b:a", "128k");
     await runFile(ffmpegPath, args, { timeout: 120000, maxBuffer: 1024 * 1024 * 4 });
     return { dir, file: path.join(dir, "short.mp4") };
   } catch (error) {
