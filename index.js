@@ -64,6 +64,8 @@ function loadPersistentState() {
       pendingState: typeof saved.pendingState === "string" ? saved.pendingState : null,
       recentTopics: Array.isArray(saved.recentTopics) ? saved.recentTopics.slice(0, 100) : [],
       contentQueue: Array.isArray(saved.contentQueue) ? saved.contentQueue.slice(0, 200) : [],
+      trendClips: Array.isArray(saved.trendClips) ? saved.trendClips.slice(0, 100) : [],
+      lastTrendScanAt: typeof saved.lastTrendScanAt === "string" ? saved.lastTrendScanAt : null,
       lastScheduledTopicAt: typeof saved.lastScheduledTopicAt === "string" ? saved.lastScheduledTopicAt : null,
       uploadRequests: saved.uploadRequests && typeof saved.uploadRequests === "object" ? saved.uploadRequests : {},
       autoUploadAuthorized: saved.autoUploadAuthorized === true,
@@ -104,6 +106,8 @@ function persistState() {
     recentTopics: typeof recentTopics !== "undefined" ? recentTopics.slice(0, 100) : persistentState.recentTopics,
     contentQueue: typeof contentQueue !== "undefined" ? contentQueue.slice(0, 200) : (persistentState.contentQueue || []),
     lastScheduledTopicAt: typeof lastScheduledTopicAt !== "undefined" ? lastScheduledTopicAt : persistentState.lastScheduledTopicAt,
+    trendClips: typeof trendClips !== "undefined" ? trendClips.slice(0, 100) : (persistentState.trendClips || []),
+    lastTrendScanAt: typeof lastTrendScanAt !== "undefined" ? lastTrendScanAt : persistentState.lastTrendScanAt,
     uploadRequests: typeof uploadRequests !== "undefined" ? uploadRequests : (persistentState.uploadRequests || {}),
     autoUploadAuthorized,
     chatHistory: chatHistory.slice(-40)
@@ -282,6 +286,8 @@ const topicPool = [
 ];
 const recentTopics = persistentState.recentTopics;
 const contentQueue = persistentState.contentQueue || [];
+const trendClips = persistentState.trendClips || [];
+let lastTrendScanAt = persistentState.lastTrendScanAt || null;
 let lastScheduledTopicAt = persistentState.lastScheduledTopicAt || null;
 let topicSchedulerBusy = false;
 const uploadRequests = persistentState.uploadRequests || {};
@@ -421,7 +427,99 @@ app.get("/api/queue", (_req, res) => {
     automaticScheduler: true,
     lastAddedAt: lastScheduledTopicAt,
     count: contentQueue.length,
-    items: contentQueue.slice(0, 100)
+    items: contentQueue.slice(0, 100),
+    trendingClips: trendClips.slice(0, 30),
+    lastTrendScanAt
+  });
+});
+async function scanTrendingClips() {
+  const intervalMs = 2 * 60 * 60 * 1000;
+  const last = lastTrendScanAt ? Date.parse(lastTrendScanAt) : 0;
+  if (last && Date.now() - last < intervalMs) return { scanned: false, reason: "interval_not_elapsed" };
+  if (trendScanBusy) return { scanned: false, reason: "busy" };
+  trendScanBusy = true;
+  try {
+    const rssResponse = await fetch("https://trends.google.com/trending/rss?geo=IR", {
+      headers: { "User-Agent": "Mozilla/5.0 (compatible; YouTubeSmartBot/1.0)" },
+      signal: AbortSignal.timeout(20000)
+    });
+    if (!rssResponse.ok) throw new Error("Google Trends RSS HTTP " + rssResponse.status);
+    const rss = await rssResponse.text();
+    const trendTerms = [...rss.matchAll(/<item>([\\s\\S]*?)<\\/item>/gi)]
+      .map(match => {
+        const title = match[1].match(/<title>([\\s\\S]*?)<\\/title>/i);
+        return title ? decodeXml(title[1].replace(/<!\\[CDATA\\[|\\]\\]>/g, "").trim()) : "";
+      })
+      .filter(Boolean).slice(0, 6);
+    const seen = new Set(trendClips.map(item => item.videoId));
+    const found = [];
+    for (const term of trendTerms) {
+      try {
+        const searchUrl = "https://www.youtube.com/results?search_query=" + encodeURIComponent(term) + "&sp=CAMSAhAB";
+        const response = await fetch(searchUrl, {
+          headers: { "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36", "Accept-Language": "fa-IR,fa;q=0.9,en;q=0.7" },
+          signal: AbortSignal.timeout(20000)
+        });
+        if (!response.ok) continue;
+        const html = await response.text();
+        const matches = [...html.matchAll(/"videoId":"([A-Za-z0-9_-]{11})"/g)];
+        for (const match of matches.slice(0, 12)) {
+          const videoId = match[1];
+          if (seen.has(videoId)) continue;
+          const pos = match.index || 0;
+          const segment = html.slice(pos, pos + 5000);
+          const titleMatch = segment.match(/"title":\\{"runs":\\[\\{"text":"((?:\\\\.|[^"\\\\])*)"/);
+          if (!titleMatch) continue;
+          let title = titleMatch[1];
+          try { title = JSON.parse('"' + title + '"'); } catch (_) {}
+          const viewMatch = segment.match(/"viewCountText":\\{"simpleText":"([^"]+)"/);
+          const publishedMatch = segment.match(/"publishedTimeText":\\{"simpleText":"([^"]+)"/);
+          const channelMatch = segment.match(/"ownerText":\\{"runs":\\[\\{"text":"([^"]+)"/);
+          const entry = {
+            id: crypto.randomUUID(),
+            videoId,
+            title: String(title).slice(0, 300),
+            url: "https://www.youtube.com/watch?v=" + videoId,
+            trendTerm: term,
+            views: viewMatch ? decodeXml(viewMatch[1]) : null,
+            published: publishedMatch ? decodeXml(publishedMatch[1]) : null,
+            channel: channelMatch ? decodeXml(channelMatch[1]) : null,
+            discoveredAt: new Date().toISOString(),
+            status: "rights_check_required",
+            rightsStatus: "unknown",
+            note: "ترند شناسایی شده؛ مجوز بازنشر هنوز تأیید نشده است."
+          };
+          found.push(entry);
+          seen.add(videoId);
+          if (found.length >= 12) break;
+        }
+      } catch (error) {
+        console.warn("Trending YouTube search failed for a term:", error.message);
+      }
+      if (found.length >= 12) break;
+    }
+    trendClips.unshift(...found);
+    trendClips.splice(100);
+    lastTrendScanAt = new Date().toISOString();
+    persistState();
+    console.log("Trending clip scan completed:", found.length, "candidate clips from", trendTerms.length, "Google Trends terms.");
+    return { scanned: true, terms: trendTerms.length, added: found.length };
+  } catch (error) {
+    console.warn("Trending clip scan failed:", error.message);
+    return { scanned: false, reason: "source_unavailable" };
+  } finally {
+    trendScanBusy = false;
+  }
+}
+let trendScanBusy = false;
+app.get("/api/trends", (_req, res) => {
+  res.json({
+    channel: "دانستنی‌های ایران",
+    scanIntervalHours: 2,
+    lastScanAt: lastTrendScanAt,
+    count: trendClips.length,
+    items: trendClips.slice(0, 100),
+    publishingPolicy: "Third-party clips are never downloaded or uploaded unless reuse permission is confirmed."
   });
 });
 function startTopicScheduler() {
@@ -429,6 +527,7 @@ function startTopicScheduler() {
   const check = async () => {
     const last = lastScheduledTopicAt ? Date.parse(lastScheduledTopicAt) : 0;
     if (!last || Date.now() - last >= intervalMs) await addScheduledTopic();
+    await scanTrendingClips();
   };
   setTimeout(check, 8000);
   setInterval(check, 60 * 1000);
