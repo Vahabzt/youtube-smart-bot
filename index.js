@@ -131,7 +131,7 @@ app.get("/", (_req, res) => {
 <section class="panel"><div class="bar"><strong>گفت‌وگو با ربات</strong><span class="online">● سامانه آنلاین</span></div><div id="chat" class="chat" aria-live="polite"></div>
 <div class="quick"><button data-cmd="وضعیت ربات">وضعیت ربات</button><button data-cmd="موضوع جدید پیشنهاد بده">موضوع جدید</button><button data-cmd="برنامه محتوایی بساز">برنامه محتوا</button><button data-cmd="ویدیوهای اخیر کانال">ویدیوهای کانال</button><button data-cmd="راهنما">راهنما</button></div>
 <form id="form" class="compose"><input id="message" maxlength="1000" autocomplete="off" placeholder="دستور خود را بنویسید…" required><button id="send" type="submit">ارسال</button></form>
-<div class="hint">فرمان‌های این نسخه: وضعیت، اطلاعات کانال، ویدیوهای اخیر، پیشنهاد موضوع و برنامه محتوایی. دستور انتشار عمومی یا آپلود خودکار از این صفحه اجرا نمی‌شود.</div></section>
+<div class="hint">چت آزاد هوش مصنوعی پس از تنظیم کلید امن سرویس فعال می‌شود. در صورت پایان سهمیه رایگان، هیچ پرداختی انجام نمی‌شود. دستور انتشار عمومی یا آپلود خودکار از این صفحه اجرا نمی‌شود.</div></section>
 <nav class="links"><a href="/channel">اطلاعات کانال</a><a href="/videos">ویدیوهای اخیر</a><a href="/health">سلامت ربات</a><a href="/auth/google">اتصال گوگل</a></nav></main>
 <script>
 const chat=document.getElementById('chat'),form=document.getElementById('form'),input=document.getElementById('message'),send=document.getElementById('send');
@@ -681,7 +681,26 @@ app.post("/api/chat", async (req, res) => {
   let reply = "";
   let actionUrl = null;
   try {
-    if (/راهنما|کمک|چه کار|دستور/.test(normalized)) {
+    if (process.env.GROQ_API_KEY) {
+      const messages = [
+        { role: "system", content: "تو دستیار هوشمند فارسی‌زبان برنامه «ربات هوشمند» برای کانال «دانستنی‌های ایران» هستی. طبیعی، دقیق، مفید و شفاف پاسخ بده. می‌توانی درباره موضوعات عمومی گفتگو کنی، ایده و سناریو بسازی و درباره مدیریت کانال راهنمایی بدهی. هیچ‌گاه ادعا نکن کاری را در یوتیوب، Railway یا سرویس دیگری انجام داده‌ای مگر اینکه ابزار مربوطه واقعاً اجرا شده باشد. تو اجازه اجرای ابزار، انتشار، آپلود، خرید، پرداخت یا تغییر تنظیمات را نداری؛ برای چنین کارهایی فقط راهنمایی بده و تأیید صریح کاربر را لازم بدان. اگر مطمئن نیستی، صادقانه بگو. پاسخ را به فارسی و متناسب با پرسش کاربر بنویس." },
+        ...chatHistory.slice(-12).map(item => ({ role: item.role === "assistant" ? "assistant" : "user", content: String(item.text || "").slice(0, 3000) })),
+        { role: "user", content: message }
+      ];
+      const aiResponse = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+        method: "POST",
+        headers: { "Authorization": "Bearer " + process.env.GROQ_API_KEY, "Content-Type": "application/json" },
+        body: JSON.stringify({ model: "openai/gpt-oss-120b", messages, temperature: 0.6, max_completion_tokens: 1200 }),
+        signal: AbortSignal.timeout(30000)
+      });
+      if (!aiResponse.ok) {
+        const status = aiResponse.status;
+        if (status === 429) throw new Error("AI_FREE_QUOTA");
+        throw new Error("AI_PROVIDER_HTTP_" + status);
+      }
+      const aiData = await aiResponse.json();
+      reply = aiData.choices?.[0]?.message?.content?.trim() || "پاسخی از هوش مصنوعی دریافت نشد؛ دوباره تلاش کن.";
+    } else if (/راهنما|کمک|چه کار|دستور/.test(normalized)) {
       reply = "می‌توانی این دستورها را بنویسی:\\n• وضعیت ربات\\n• اطلاعات کانال\\n• ویدیوهای اخیر کانال\\n• موضوع جدید پیشنهاد بده\\n• برنامه محتوایی بساز\\n\\nانتشار عمومی و آپلود از این چت عمداً قفل است تا بدون تأیید تو ویدیویی منتشر نشود.";
     } else if (/وضعیت|آنلاین|سلامت/.test(normalized)) {
       reply = "وضعیت ربات: آنلاین\\nاتصال گوگل: " + (savedTokens ? "متصل" : "متصل نیست") + "\\nذخیره‌سازی پایدار: فعال\\nتأیید انتشار عمومی: لازم است.";
@@ -720,8 +739,10 @@ app.post("/api/chat", async (req, res) => {
       reply = "پیامت دریافت شد. برای اجرای مطمئن، لطفاً دستور را مشخص‌تر بنویس؛ مثلاً «وضعیت ربات»، «اطلاعات کانال»، «موضوع جدید پیشنهاد بده» یا «برنامه محتوایی بساز».";
     }
   } catch (error) {
-    console.error("In-app chat command failed:", error.message);
-    reply = savedTokens ? "اجرای این دستور ناموفق بود. اتصال یا دسترسی کانال را بررسی می‌کنم." : "ابتدا حساب گوگل را از بخش اتصال گوگل متصل کن.";
+    console.error("In-app chat failed:", error.message);
+    if (error.message === "AI_FREE_QUOTA") reply = "سهمیه رایگان هوش مصنوعی فعلاً تمام شده است. هیچ هزینه‌ای انجام نمی‌شود؛ بعداً دوباره تلاش کن.";
+    else if (process.env.GROQ_API_KEY) reply = "اتصال هوش مصنوعی فعلاً پاسخ نداد. هیچ هزینه‌ای انجام نشده؛ کمی بعد دوباره تلاش کن.";
+    else reply = savedTokens ? "اجرای این دستور ناموفق بود. اتصال یا دسترسی کانال را بررسی می‌کنم." : "ابتدا حساب گوگل را از بخش اتصال گوگل متصل کن.";
   }
   chatHistory.push({ role: "user", text: message, at: new Date().toISOString() });
   chatHistory.push({ role: "assistant", text: reply, at: new Date().toISOString() });
