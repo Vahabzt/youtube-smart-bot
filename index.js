@@ -132,7 +132,7 @@ app.get("/", (_req, res) => {
 <div class="quick"><button data-cmd="وضعیت ربات">وضعیت ربات</button><button data-cmd="موضوع جدید پیشنهاد بده">موضوع جدید</button><button data-cmd="برنامه محتوایی بساز">برنامه محتوا</button><button data-cmd="ویدیوهای اخیر کانال">ویدیوهای کانال</button><button data-cmd="راهنما">راهنما</button></div>
 <form id="form" class="compose"><input id="message" maxlength="1000" autocomplete="off" placeholder="دستور خود را بنویسید…" required><button id="send" type="submit">ارسال</button></form>
 <div class="hint">چت آزاد هوش مصنوعی پس از تنظیم کلید امن سرویس فعال می‌شود. در صورت پایان سهمیه رایگان، هیچ پرداختی انجام نمی‌شود. دستور انتشار عمومی یا آپلود خودکار از این صفحه اجرا نمی‌شود.</div></section>
-<nav class="links"><a href="/channel">اطلاعات کانال</a><a href="/videos">ویدیوهای اخیر</a><a href="/health">سلامت ربات</a><a href="/auth/google">اتصال گوگل</a></nav></main>
+<nav class="links"><a href="/channel">اطلاعات کانال</a><a href="/videos">ویدیوهای اخیر</a><a href="/growth">مرکز رشد کانال</a><a href="/health">سلامت ربات</a><a href="/auth/google">اتصال گوگل</a></nav></main>
 <script>
 const chat=document.getElementById('chat'),form=document.getElementById('form'),input=document.getElementById('message'),send=document.getElementById('send');
 function add(m){const d=document.createElement('div');d.className='msg '+(m.role==='user'?'user':'bot');const t=document.createElement('div');t.textContent=m.text;d.appendChild(t);chat.appendChild(d);chat.scrollTop=chat.scrollHeight}
@@ -707,6 +707,51 @@ app.post("/api/publish", async (req, res) => {
   }
 });
 
+// Ethical audience-growth studio: plans content and discovery tactics; never buys followers or spams.
+const growthRate = new Map();
+app.get("/growth", (_req, res) => {
+  res.type("html").send(\`<!doctype html><html lang="fa" dir="rtl"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>مرکز رشد کانال</title>
+  <style>body{margin:0;background:#0b1220;color:#eef3fb;font:15px Tahoma,Arial;padding:20px}.wrap{max-width:760px;margin:auto}.panel{background:#111c2d;border:1px solid #2b3c55;border-radius:18px;padding:20px}textarea,input,button{width:100%;box-sizing:border-box;border-radius:12px;padding:13px;margin:8px 0;background:#17243a;color:white;border:1px solid #344761;font:inherit}button{background:#d6a746;color:#152033;font-weight:bold;cursor:pointer}pre{white-space:pre-wrap;line-height:2;font:14px Tahoma,Arial;background:#0d1727;padding:15px;border-radius:12px}small{color:#9eacc1;line-height:2}</style>
+  <main class="wrap"><h2>مرکز رشد دانستنی‌های ایران</h2><p>برنامه جذب مخاطب واقعی، بدون فالوور جعلی، اسپم یا تعامل ساختگی.</p><section class="panel"><label>موضوع یا هدف این هفته</label><textarea id="topic" rows="3" maxlength="500" placeholder="مثلاً رشد مخاطب علاقه‌مند به تاریخ و دانستنی‌های ایران"></textarea><label>پلتفرم‌های هدف</label><input id="platforms" maxlength="160" value="YouTube Shorts, YouTube Community, Instagram"><button id="go">ساخت برنامه رشد حرفه‌ای</button><small>خروجی شامل ایده‌های محتوا، شروع جذاب، عنوان و توضیحات، زمان‌بندی، دعوت به دنبال‌کردن و شاخص‌های سنجش است. هیچ پستی خودکار منتشر نمی‌شود.</small><pre id="result">موضوعت را وارد کن و روی ساخت برنامه بزن.</pre></section><p><a style="color:#e8c879" href="/">بازگشت به ربات</a></p></main>
+  <script>const b=document.getElementById('go'),out=document.getElementById('result');b.onclick=async()=>{b.disabled=true;b.textContent='در حال ساخت…';out.textContent='در حال آماده‌سازی برنامه…';try{const r=await fetch('/api/growth-plan',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({topic:document.getElementById('topic').value,platforms:document.getElementById('platforms').value})});const j=await r.json();out.textContent=j.plan||j.error||'پاسخی دریافت نشد.'}catch(e){out.textContent='ارتباط برقرار نشد؛ دوباره تلاش کن.'}finally{b.disabled=false;b.textContent='ساخت برنامه رشد حرفه‌ای'}};</script></html>\`);
+});
+
+app.post("/api/growth-plan", async (req, res) => {
+  const ip = String(req.headers["x-forwarded-for"] || req.socket.remoteAddress || "unknown").split(",")[0].trim();
+  const now = Date.now();
+  const recent = (growthRate.get(ip) || []).filter(t => now - t < 60 * 60 * 1000);
+  if (recent.length >= 6) return res.status(429).json({ error: "سقف درخواست رایگان این ابزار در هر ساعت پر شده است؛ بعداً دوباره تلاش کن." });
+  recent.push(now); growthRate.set(ip, recent);
+  const topic = String(req.body?.topic || "رشد کانال دانستنی‌های ایران").trim().slice(0, 500);
+  const platforms = String(req.body?.platforms || "YouTube Shorts, YouTube Community").trim().slice(0, 160);
+  if (!process.env.GROQ_API_KEY) return res.status(503).json({ error: "کلید هوش مصنوعی رایگان تنظیم نشده است؛ هیچ هزینه‌ای انجام نمی‌شود." });
+  try {
+    const response = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+      method: "POST",
+      headers: { "Authorization": "Bearer " + process.env.GROQ_API_KEY, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        model: "openai/gpt-oss-120b", temperature: 0.7, max_completion_tokens: 2200,
+        messages: [
+          { role: "system", content: "تو مدیر ارشد رشد ارگانیک یک رسانه آموزشی فارسی هستی. برای برند «دانستنی‌های ایران» برنامه‌ای عملی، خلاق، واقع‌گرایانه و قابل اجرا بساز. هدف رشد سریع اما پایدار جامعه مخاطب واقعی است. هرگز خرید فالوور، ربات، اسپم، کامنت انبوه، تعامل ساختگی، فریب مخاطب یا نقض قوانین پلتفرم را پیشنهاد نکن. هیچ رشد یا درآمدی را تضمین نکن. پاسخ فارسی و با تیترهای روشن باشد. شامل: جایگاه‌سازی و مخاطب هدف، 10 ایده محتوای کوتاه با هوک 3 ثانیه‌ای، 5 عنوان و ایده تصویر بندانگشتی، تقویم اجرایی 14 روزه، متن دعوت به دنبال‌کردن بدون التماس، روش بازنشر بومی‌شده در پلتفرم‌های انتخابی، روش همکاری با سازندگان هم‌موضوع، آزمون A/B، شاخص‌های هفتگی (نگهداشت، نرخ کلیک، تماشای کامل، بازگشت مخاطب و تبدیل به دنبال‌کننده) و معیار تصمیم‌گیری برای اصلاح برنامه. محتوا باید اصیل و ارزش‌افزا باشد؛ صرفاً تکرار کلیپ دیگران نباشد. انتشار و پیام‌رسانی خودکار انجام نده." },
+          { role: "user", content: "هدف/موضوع: " + topic + "\\nپلتفرم‌ها: " + platforms + "\\nبرای کانال «دانستنی‌های ایران» برنامه‌ای دقیق و اجرایی بده." }
+        ]
+      }),
+      signal: AbortSignal.timeout(30000)
+    });
+    if (!response.ok) {
+      if (response.status === 429) return res.status(429).json({ error: "سهمیه رایگان هوش مصنوعی موقتاً تمام شده؛ هیچ پرداختی انجام نمی‌شود." });
+      throw new Error("AI provider HTTP " + response.status);
+    }
+    const data = await response.json();
+    const plan = data.choices?.[0]?.message?.content?.trim();
+    if (!plan) throw new Error("Empty AI response");
+    res.json({ plan, generatedAt: new Date().toISOString(), publishing: "manual_approval_required" });
+  } catch (error) {
+    console.error("Growth plan generation failed:", error.message);
+    res.status(502).json({ error: "ساخت برنامه رشد فعلاً ناموفق بود. بعداً دوباره تلاش کن؛ هیچ هزینه‌ای انجام نشده." });
+  }
+});
+
 // In-app command chat. Only read-only account actions and content planning are exposed here.
 app.get("/api/chat/history", (_req, res) => {
   res.json({ messages: chatHistory.slice(-40) });
@@ -718,7 +763,7 @@ app.post("/api/chat", async (req, res) => {
   let reply = "";
   let actionUrl = null;
   try {
-    if (/ویدیو|کلیپ|انیمیشن/.test(normalized) && /بساز|تولید|درست کن|آماده کن|ساخت/.test(normalized)) {
+    if (/جذب (?:ممبر|فالوور|دنبال.?کننده)|رشد کانال|مخاطب بیشتر|جامعه بزرگ/.test(normalized)) {\n      reply = "مرکز رشد کانال آماده است. برنامه جذب مخاطب واقعی، ایده‌های وایرال‌پذیر و تقویم انتشار را از اینجا بساز. از فالوور جعلی و اسپم استفاده نمی‌کنیم.";\n      actionUrl = "/growth";\n    } else if (/ویدیو|کلیپ|انیمیشن/.test(normalized) && /بساز|تولید|درست کن|آماده کن|ساخت/.test(normalized)) {
       const topicMatch = message.match(/(?:درباره|راجع به|در مورد|از موضوع)\s+(.+)/i);
       const requestedTopic = topicMatch ? topicMatch[1].replace(/[.!؟?]+$/, "").trim().slice(0, 180) : "";
       const topic = requestedTopic || chooseTopic().topic;
