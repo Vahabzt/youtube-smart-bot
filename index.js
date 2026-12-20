@@ -1456,6 +1456,39 @@ async function scanChannelAnalytics(force = false) {
     return { scanned: true, videos: rows.length, aiLearning: insights.some(x => x.type === "ai_learning"), lastScanAt: lastAnalyticsScanAt, insights };
   } catch (error) {
     const message = String(error.message || "");
+    // YouTube Analytics API can be disabled at the Google Cloud project level.
+    // Keep channel monitoring useful through the already-authorized YouTube Data API.
+    if (/youtubeanalytics\.googleapis\.com|YouTube Analytics API has not been used|SERVICE_DISABLED|accessNotConfigured/i.test(message)) {
+      try {
+        const yt = getYouTube();
+        const channel = await yt.channels.list({ part: ["snippet", "statistics"], mine: true, maxResults: 1 });
+        const item = (channel.data.items || [])[0];
+        if (item) {
+          const stats = item.statistics || {};
+          const title = item.snippet?.title || "کانال";
+          const insights = [{
+            type: "summary",
+            source: "YouTube Data API",
+            fallback: true,
+            text: "گزارش تحلیلی جزئی فعلاً در دسترس نیست؛ آمار عمومی کانال «" + title + "»: " +
+              Number(stats.viewCount || 0).toLocaleString("fa-IR") + " بازدید کل، " +
+              Number(stats.subscriberCount || 0).toLocaleString("fa-IR") + " مشترک و " +
+              Number(stats.videoCount || 0).toLocaleString("fa-IR") + " ویدیو."
+          }, {
+            type: "recommendation",
+            fallback: true,
+            text: "برای تحلیل بازدید ۲۸ روزه، زمان تماشا و جذب مشترک به تفکیک ویدیو، فعال‌سازی YouTube Analytics API در Google Cloud لازم است. تا آن زمان از آمار عمومی کانال استفاده می‌شود."
+          }];
+          growthInsights.splice(0, growthInsights.length, ...insights);
+          lastAnalyticsScanAt = new Date().toISOString();
+          persistState();
+          console.warn("YouTube Analytics API disabled; public channel statistics fallback completed.");
+          return { scanned: true, fallback: true, videos: 0, lastScanAt: lastAnalyticsScanAt, insights };
+        }
+      } catch (fallbackError) {
+        console.warn("YouTube Data API fallback failed:", fallbackError.message);
+      }
+    }
     console.warn("Channel analytics scan failed:", message);
     return { scanned: false, reason: /scope|insufficient|forbidden|403/i.test(message) ? "analytics_scope_required" : "analytics_unavailable" };
   } finally {
