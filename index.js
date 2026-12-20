@@ -1355,6 +1355,8 @@ async function scanChannelAnalytics(force = false) {
   }
   analyticsScanBusy = true;
   try {
+    // Restore the persisted OAuth credentials before calling YouTube Analytics.
+    oauth2Client.setCredentials(savedTokens);
     const analytics = google.youtubeAnalytics({ version: "v2", auth: oauth2Client });
     const end = new Date(Date.now() - 24 * 60 * 60 * 1000);
     const start = new Date(end.getTime() - 27 * 24 * 60 * 60 * 1000);
