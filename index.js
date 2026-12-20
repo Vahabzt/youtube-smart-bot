@@ -685,7 +685,7 @@ app.post("/api/chat", async (req, res) => {
   let actionUrl = null;
   try {
     if (/ویدیو|کلیپ|انیمیشن/.test(normalized) && /بساز|تولید|درست کن|آماده کن|ساخت/.test(normalized)) {
-      const topicMatch = message.match(/(?:درباره|راجع به|در مورد|از موضوع)\\s+(.+)/i);
+      const topicMatch = message.match(/(?:درباره|راجع به|در مورد|از موضوع)\s+(.+)/i);
       const requestedTopic = topicMatch ? topicMatch[1].replace(/[.!؟?]+$/, "").trim().slice(0, 180) : "";
       const topic = requestedTopic || chooseTopic().topic;
       reply = "درخواست ساخت ویدیو ثبت شد. برای ساخت فایل MP4 روی لینک زیر بزن؛ ویدیو با گویندگی فارسی و تصویرهای مستند/صحنه‌های متحرک آماده می‌شود. هیچ آپلودی در یوتیوب انجام نمی‌شود.";
