@@ -625,7 +625,7 @@ async function uploadOneOpenLicensedVideo() {
       part: ["snippet", "status"],
       requestBody: {
         snippet: { title: (item.title + " | دانستنی‌های ایران").slice(0, 100), description: "ویدیوی دارای مجوز بازاستفاده از Wikimedia Commons.\n\n" + attribution + "\n\nبازنشر با رعایت شرایط مجوز انجام شده است.", categoryId: "27", defaultLanguage: "fa", tags: ["دانستنی‌های ایران", "ویدیوی آزاد", "Creative Commons"] },
-        status: { privacyStatus: "private", selfDeclaredMadeForKids: false }
+        status: { privacyStatus: "public", selfDeclaredMadeForKids: false }
       },
       media: { body: persistentFs.createReadStream(filePath), mimeType: item.mime },
       notifySubscribers: false
@@ -692,19 +692,19 @@ async function uploadOneTrendingOriginalShort() {
       part: ["snippet", "status"],
       requestBody: {
         snippet: { title, description, categoryId: "27", defaultLanguage: "fa", defaultAudioLanguage: "fa", tags: ["دانستنی‌های ایران", "موضوع داغ", "ایران", "Shorts"] },
-        status: { privacyStatus: "private", selfDeclaredMadeForKids: false }
+        status: { privacyStatus: "public", selfDeclaredMadeForKids: false }
       },
       media: { body: fs.createReadStream(generated.file), mimeType: "video/mp4" },
       notifySubscribers: false
     });
     const response = {
-      status: "uploaded_private", videoId: uploaded.data.id, title,
-      privacyStatus: uploaded.data.status?.privacyStatus || "private",
+      status: "uploaded_public", videoId: uploaded.data.id, title,
+      privacyStatus: uploaded.data.status?.privacyStatus || "public",
       url: uploaded.data.id ? "https://www.youtube.com/watch?v=" + uploaded.data.id : null
     };
-    uploadRequests[requestId] = { status: "uploaded_private", topic, response, finishedAt: new Date().toISOString() };
+    uploadRequests[requestId] = { status: "uploaded_public", topic, response, finishedAt: new Date().toISOString() };
     persistState();
-    console.log("Private trending original Short uploaded:", uploaded.data.id, title);
+    console.log("Public quality-checked trending original Short uploaded:", uploaded.data.id, title);
     return { uploaded: true, ...response };
   } catch (error) {
     uploadRequests[requestId] = { status: "failed", topic, finishedAt: new Date().toISOString(), reason: String(error.message || "upload failed").slice(0, 250) };
@@ -721,13 +721,13 @@ function startTopicScheduler() {
   const check = async () => {
     const last = lastScheduledTopicAt ? Date.parse(lastScheduledTopicAt) : 0;
     const hotUpload = await uploadOneTrendingOriginalShort();
-    if (hotUpload.uploaded) console.log("Private trending Short upload confirmed:", hotUpload.videoId);
+    if (hotUpload.uploaded) console.log("Public quality-checked trending Short upload confirmed:", hotUpload.videoId);
     await scanTrendingClips();
     if (!last || Date.now() - last >= intervalMs) await addScheduledTopic();
     await scanGrowthOpportunities(false);
     const lastOpenScan = trendClips.find(item => item.source === "Wikimedia Commons")?.discoveredAt;
     if (!lastOpenScan || Date.now() - Date.parse(lastOpenScan) >= intervalMs) await scanOpenLicensedVideos();
-    await uploadOneOpenLicensedVideo();
+    // Do not auto-upload raw third-party clips: only edited, quality-checked original videos are auto-published.
   };
   setTimeout(check, 8000);
   setInterval(check, intervalMs);
@@ -1084,18 +1084,18 @@ app.post("/api/publish", async (req, res) => {
       part: ["snippet", "status"],
       requestBody: {
         snippet: { title, description, categoryId: "27", defaultLanguage: "fa", defaultAudioLanguage: "fa", tags: ["دانستنی‌های ایران", "ایران", "دانستنی", "Shorts"] },
-        status: { privacyStatus: "private", selfDeclaredMadeForKids: false }
+        status: { privacyStatus: "public", selfDeclaredMadeForKids: false }
       },
       media: { body: fs.createReadStream(generated.file), mimeType: "video/mp4" },
       notifySubscribers: false
     });
     const responseBody = {
-      status: "uploaded_private", videoId: uploaded.data.id, title,
-      privacyStatus: uploaded.data.status?.privacyStatus || "private",
+      status: "uploaded_public", videoId: uploaded.data.id, title,
+      privacyStatus: uploaded.data.status?.privacyStatus || "public",
       url: uploaded.data.id ? "https://www.youtube.com/watch?v=" + uploaded.data.id : null,
-      message: "ویدیو به‌صورت خصوصی بارگذاری شد و تا زمان بررسی شما عمومی نمی‌شود."
+      message: "ویدیو پس از عبور از کنترل کیفیت به‌صورت عمومی منتشر شد."
     };
-    uploadRequests[requestId] = { status: "uploaded_private", response: responseBody, finishedAt: new Date().toISOString() };
+    uploadRequests[requestId] = { status: "uploaded_public", response: responseBody, finishedAt: new Date().toISOString() };
     autoUploadAuthorized = true;
     persistState();
     res.status(201).json(responseBody);
