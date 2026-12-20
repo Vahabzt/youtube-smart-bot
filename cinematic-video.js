@@ -74,7 +74,7 @@ function makeOverlay(topic, section, index, total, credit) {
   x.fillStyle = shade; x.fillRect(0, 0, W, H);
   x.direction = "rtl"; x.textAlign = "right";
   x.fillStyle = "#f4d28a"; x.font = 'bold 27px "Noto Naskh Arabic"';
-  x.fillText("دانستنی‌های ایران  |  ربات هوشمند", W - 44, 72);
+  x.fillText("دانستنی‌های ایران", W - 44, 72);
   x.fillStyle = "#ffffff"; x.font = 'bold 49px "Noto Naskh Arabic"';
   const heading = index === 0 ? topic : section.section;
   const words = String(heading || "").split(/\s+/); let line = "", y = 175;
@@ -96,8 +96,11 @@ function makeOverlay(topic, section, index, total, credit) {
   }
   if (bodyLine) rows.push(bodyLine);
   rows.slice(0, 4).forEach((row, i) => x.fillText(row, W - 55, H - 300 + i * 55));
-  x.fillStyle = "#f4d28a"; x.font = 'bold 24px "Noto Naskh Arabic"';
-  x.fillText("وهاب طرهان", W - 48, H - 35);
+  // Subtle, persistent channel watermark in the lower-right corner.
+  x.fillStyle = "rgba(4,14,28,0.58)";
+  x.beginPath(); x.roundRect(W - 270, H - 78, 226, 48, 14); x.fill();
+  x.fillStyle = "#f4d28a"; x.font = 'bold 23px "Noto Naskh Arabic"';
+  x.fillText("دانستنی‌های ایران", W - 58, H - 45);
   x.textAlign = "left"; x.fillStyle = "rgba(255,255,255,0.78)";
   x.font = '16px sans-serif'; x.fillText((index + 1) + " / " + total + (credit ? "  •  " + credit.slice(0, 48) : ""), 44, H - 35);
   return c.toBuffer("image/png");
