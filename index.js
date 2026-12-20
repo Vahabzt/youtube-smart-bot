@@ -583,6 +583,89 @@ app.get("/api/video", async (_req, res) => {
   }
 });
 
+// Protected YouTube upload. Uploads are PRIVATE by default; public publishing is deliberately not exposed.
+function isAuthorizedBotRequest(req) {
+  const expected = process.env.BOT_ADMIN_TOKEN || "";
+  const supplied = String(req.get("x-bot-token") || "");
+  if (!expected || !supplied) return false;
+  const a = Buffer.from(expected);
+  const b = Buffer.from(supplied);
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+app.post("/api/publish", async (req, res) => {
+  let generated;
+  try {
+    if (!process.env.BOT_ADMIN_TOKEN) {
+      return res.status(503).json({ error: "Secure publishing is not configured." });
+    }
+    if (!isAuthorizedBotRequest(req)) {
+      return res.status(401).json({ error: "Unauthorized." });
+    }
+    if (req.body?.confirmUpload !== true) {
+      return res.status(400).json({ error: "Set confirmUpload=true to upload a private draft." });
+    }
+    const picked = chooseTopic();
+    const research = await researchTopic(picked.topic);
+    const script = buildShortScript(picked.topic, research);
+    if (!script || !research?.url) {
+      return res.status(422).json({ error: "No reliable research source was found; nothing was uploaded." });
+    }
+
+    generated = await createCinematicVideo({ ...picked, research, script });
+    const creditLines = (generated.credits || []).map(item =>
+      [item.title, item.artist, item.license, item.source].filter(Boolean).join(" — ")
+    );
+    const title = String(req.body.title || (picked.topic + " | دانستنی‌های ایران #Shorts")).slice(0, 100);
+    const description = String(req.body.description ||
+      (script.map(part => part.text).join("\n\n") +
+       "\n\nمنبع پژوهش: " + research.url +
+       (creditLines.length ? "\n\nاعتبار تصاویر:\n" + creditLines.join("\n") : "") +
+       "\n\n#دانستنی_های_ایران #ایران #Shorts")
+    ).slice(0, 5000);
+
+    const youtube = getYouTube();
+    const uploaded = await youtube.videos.insert({
+      part: ["snippet", "status"],
+      requestBody: {
+        snippet: {
+          title,
+          description,
+          categoryId: "27",
+          defaultLanguage: "fa",
+          defaultAudioLanguage: "fa",
+          tags: ["دانستنی‌های ایران", "ایران", "دانستنی", "Shorts"]
+        },
+        status: {
+          privacyStatus: "private",
+          selfDeclaredMadeForKids: false
+        }
+      },
+      media: {
+        body: fs.createReadStream(generated.file),
+        mimeType: "video/mp4"
+      },
+      notifySubscribers: false
+    });
+
+    res.status(201).json({
+      status: "uploaded_private",
+      videoId: uploaded.data.id,
+      title,
+      privacyStatus: uploaded.data.status?.privacyStatus || "private",
+      url: uploaded.data.id ? "https://www.youtube.com/watch?v=" + uploaded.data.id : null,
+      message: "ویدیو به‌صورت خصوصی بارگذاری شد و تا زمان بررسی شما عمومی نمی‌شود."
+    });
+  } catch (error) {
+    console.error("Private YouTube upload failed:", error.message);
+    if (!res.headersSent) {
+      res.status(502).json({ error: "بارگذاری خصوصی ویدیو ناموفق بود. جزئیات حساس حذف شدند." });
+    }
+  } finally {
+    if (generated?.dir) await fs.promises.rm(generated.dir, { recursive: true, force: true }).catch(() => {});
+  }
+});
+
 // Create the state file immediately so storage readiness is visible after startup.
 persistState();
 
