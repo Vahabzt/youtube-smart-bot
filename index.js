@@ -169,14 +169,35 @@ const topicPool = [
 ];
 const recentTopics = [];
 async function researchTopic(topic) {
-  const searchTerm = encodeURIComponent(String(topic).replace(/[؟?]/g, ""));
-  const response = await fetch("https://fa.wikipedia.org/api/rest_v1/page/summary/" + searchTerm, {
-    headers: { "User-Agent": "YouTubeSmartBot/1.0 (educational channel)" }
-  });
-  if (!response.ok) return null;
-  const data = await response.json();
-  if (!data.extract) return null;
-  return { title: data.title, extract: data.extract, url: data.content_urls?.desktop?.page || null };
+  const headers = { "User-Agent": "YouTubeSmartBot/1.0 (educational channel; contact: support@example.com)" };
+  const searchTerm = String(topic).replace(/[؟?]/g, "").trim();
+  try {
+    const searchUrl = "https://fa.wikipedia.org/w/api.php?action=query&list=search&srsearch=" +
+      encodeURIComponent(searchTerm) + "&format=json&utf8=1&srlimit=1";
+    const searchResponse = await fetch(searchUrl, { headers });
+    if (searchResponse.ok) {
+      const searchData = await searchResponse.json();
+      const title = searchData.query?.search?.[0]?.title;
+      if (title) {
+        const summaryResponse = await fetch("https://fa.wikipedia.org/api/rest_v1/page/summary/" + encodeURIComponent(title), { headers });
+        if (summaryResponse.ok) {
+          const data = await summaryResponse.json();
+          if (data.extract) return { title: data.title, extract: data.extract, url: data.content_urls?.desktop?.page || "https://fa.wikipedia.org/wiki/" + encodeURIComponent(title) };
+        }
+      }
+    }
+  } catch (error) {
+    console.warn("Wikipedia search fallback:", error.message);
+  }
+  try {
+    const response = await fetch("https://fa.wikipedia.org/api/rest_v1/page/summary/" + encodeURIComponent(searchTerm), { headers });
+    if (!response.ok) return null;
+    const data = await response.json();
+    if (!data.extract) return null;
+    return { title: data.title, extract: data.extract, url: data.content_urls?.desktop?.page || null };
+  } catch (_) {
+    return null;
+  }
 }
 
 function buildShortScript(topic, research) {
