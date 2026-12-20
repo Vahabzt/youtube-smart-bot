@@ -177,10 +177,12 @@ app.get("/health", (_req, res) => {
     },
     videoPipeline: {
       currentFormat: "short-form plus on-demand 16:9 long-form generator",
-      tenMinuteLongFormReady: true,
+      longFormGeneratorImplemented: true,
+      longFormProductionTested: false,
+      tenMinuteLongFormReady: false,
       longFormEndpoint: "/api/long-video",
       longFormAutoPublishing: false,
-      note: "Long-form videos are generated on demand and downloaded for review; automatic long-form publishing is deliberately disabled until a successful production test."
+      note: "The 16:9 long-form generator is implemented, but not yet production-tested. Automatic publishing remains disabled until a real render passes the duration and decode quality gates."
     },
     persistence: { enabled: true, storage: dataDir, stateFile: "bot-state.json", encryptedTokens: !!tokenEncryptionKey }
   });
