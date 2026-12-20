@@ -950,5 +950,6 @@ app.post("/api/chat", async (req, res) => {
 persistState();
 
 app.listen(process.env.PORT || 3000, () => {
-  console.log(`YouTube Smart Bot listening on port ${process.env.PORT || 3000}`);\n  startTopicScheduler();
+  console.log(`YouTube Smart Bot listening on port ${process.env.PORT || 3000}`);
+  startTopicScheduler();
 });
