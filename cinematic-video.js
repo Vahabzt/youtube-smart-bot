@@ -117,14 +117,31 @@ async function createCinematicVideo(plan) {
     const credits = [];
     for (let i = 0; i < sections.length; i++) {
       const section = sections[i];
-      const audioUrl = new URL("https://open.nestapi.ir/apis-1/text-to-speech");
-      audioUrl.searchParams.set("text", String(section.text || "").slice(0, 450));
-      audioUrl.searchParams.set("voice", "fa-IR-FaridNeural");
-      audioUrl.searchParams.set("stream", "true");
-      audioUrl.searchParams.set("format", "mp3");
-      const voice = await fetch(audioUrl, { signal: AbortSignal.timeout(60000) });
-      if (!voice.ok) throw new Error("Persian narration service returned HTTP " + voice.status);
       const audioPath = path.join(dir, "voice-" + i + ".mp3");
+      const narrationText = String(section.text || "").slice(0, 450);
+      let voice;
+      // Fish Audio's free S3 Pro endpoint is preferred when the user has configured
+      // a free-tier key. Explicitly pin the free model; never fall back to a paid model.
+      if (process.env.FISH_API_KEY) {
+        voice = await fetch("https://api.fish.audio/v1/tts", {
+          method: "POST",
+          headers: {
+            "Authorization": "Bearer " + process.env.FISH_API_KEY,
+            "Content-Type": "application/json",
+            "model": "s3-pro-free"
+          },
+          body: JSON.stringify({ text: narrationText, format: "mp3" }),
+          signal: AbortSignal.timeout(60000)
+        });
+      } else {
+        const audioUrl = new URL("https://open.nestapi.ir/apis-1/text-to-speech");
+        audioUrl.searchParams.set("text", narrationText);
+        audioUrl.searchParams.set("voice", "fa-IR-FaridNeural");
+        audioUrl.searchParams.set("stream", "true");
+        audioUrl.searchParams.set("format", "mp3");
+        voice = await fetch(audioUrl, { signal: AbortSignal.timeout(60000) });
+      }
+      if (!voice.ok) throw new Error("Narration service returned HTTP " + voice.status);
       await fs.promises.writeFile(audioPath, Buffer.from(await voice.arrayBuffer()));
       const item = media[i % Math.max(1, media.length)];
       const imagePath = path.join(dir, "background-" + i + ".jpg");
