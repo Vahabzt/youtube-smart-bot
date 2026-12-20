@@ -605,7 +605,7 @@ async function scanOpenLicensedVideos() {
 }
 async function uploadOneOpenLicensedVideo() {
   if (!autoUploadAuthorized || !savedTokens) {
-    console.log("Private trending Short skipped:", autoUploadAuthorized ? "Google account disconnected" : "private upload approval not stored");
+    console.log("Public trending Short skipped:", autoUploadAuthorized ? "Google account disconnected" : "upload authorization not stored");
     return { uploaded: false, reason: "upload_not_authorized_or_google_disconnected" };
   }
   const item = trendClips.find(x => x.source === "Wikimedia Commons" && x.status === "license_verified" && allowedCommonsLicense(x.license));
@@ -662,7 +662,7 @@ async function uploadOneTrendingOriginalShort() {
     return { uploaded: false, reason: "upload_not_authorized_or_google_disconnected" };
   }
   const day = new Date().toISOString().slice(0, 10).replace(/-/g, "");
-  const requestId = "trending-original-" + day;
+  const requestId = "trending-original-v2-" + day;
   const previous = uploadRequests[requestId];
   if (previous) {
     console.log("Private trending Short already attempted today:", previous.status, previous.response?.videoId || "");
@@ -709,7 +709,7 @@ async function uploadOneTrendingOriginalShort() {
   } catch (error) {
     uploadRequests[requestId] = { status: "failed", topic, finishedAt: new Date().toISOString(), reason: String(error.message || "upload failed").slice(0, 250) };
     persistState();
-    console.warn("Private trending Short upload failed:", error.message);
+    console.warn("Quality-checked public Short upload failed:", error.message);
     return { uploaded: false, reason: "upload_failed" };
   } finally {
     if (generated?.dir) await fs.promises.rm(generated.dir, { recursive: true, force: true }).catch(() => {});
