@@ -7,6 +7,68 @@ const app = express();
 const { createCinematicVideo } = require("./cinematic-video");
 app.use(express.json());
 
+// Durable application state on the Railway Volume. OAuth tokens are encrypted at rest.
+const persistentFs = require("fs");
+const persistentPath = require("path");
+let dataDir = process.env.DATA_DIR || "/data";
+try {
+  persistentFs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+  const probe = persistentPath.join(dataDir, ".write-test-" + process.pid);
+  persistentFs.writeFileSync(probe, "ok", { mode: 0o600 });
+  persistentFs.unlinkSync(probe);
+} catch (error) {
+  if (process.env.NODE_ENV === "production") {
+    throw new Error("Persistent storage at " + dataDir + " is unavailable: " + error.message);
+  }
+  dataDir = persistentPath.join(__dirname, "data");
+  persistentFs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+  console.warn("Persistent volume unavailable; using local development storage.");
+}
+const stateFile = persistentPath.join(dataDir, "bot-state.json");
+const tokenEncryptionKey = process.env.GOOGLE_CLIENT_SECRET
+  ? crypto.scryptSync(process.env.GOOGLE_CLIENT_SECRET, "youtube-smart-bot-token-v1", 32)
+  : null;
+
+function encryptTokens(tokens) {
+  if (!tokenEncryptionKey) return null;
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv("aes-256-gcm", tokenEncryptionKey, iv);
+  const encrypted = Buffer.concat([cipher.update(JSON.stringify(tokens), "utf8"), cipher.final()]);
+  return {
+    iv: iv.toString("base64"),
+    tag: cipher.getAuthTag().toString("base64"),
+    data: encrypted.toString("base64")
+  };
+}
+function decryptTokens(box) {
+  if (!box || !tokenEncryptionKey) return null;
+  const decipher = crypto.createDecipheriv("aes-256-gcm", tokenEncryptionKey, Buffer.from(box.iv, "base64"));
+  decipher.setAuthTag(Buffer.from(box.tag, "base64"));
+  return JSON.parse(Buffer.concat([
+    decipher.update(Buffer.from(box.data, "base64")),
+    decipher.final()
+  ]).toString("utf8"));
+}
+function loadPersistentState() {
+  try {
+    const saved = JSON.parse(persistentFs.readFileSync(stateFile, "utf8"));
+    let tokens = null;
+    if (saved.encryptedTokens) {
+      try { tokens = decryptTokens(saved.encryptedTokens); }
+      catch (error) { console.warn("Saved Google token could not be decrypted; reconnect Google."); }
+    }
+    return {
+      tokens,
+      pendingState: typeof saved.pendingState === "string" ? saved.pendingState : null,
+      recentTopics: Array.isArray(saved.recentTopics) ? saved.recentTopics.slice(0, 20) : []
+    };
+  } catch (error) {
+    if (error.code !== "ENOENT") console.warn("Persistent state could not be loaded:", error.message);
+    return { tokens: null, pendingState: null, recentTopics: [] };
+  }
+}
+const persistentState = loadPersistentState();
+
 const required = ["GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "GOOGLE_REDIRECT_URI"];
 for (const key of required) {
   if (!process.env[key]) console.warn(`Missing environment variable: ${key}`);
@@ -18,9 +80,30 @@ const oauth2Client = new google.auth.OAuth2(
   process.env.GOOGLE_REDIRECT_URI
 );
 
-// Temporary in-memory session. Configure persistent encrypted storage before production.
-let savedTokens = null;
-let pendingState = null;
+// OAuth credentials are restored from encrypted persistent storage after every restart.
+let savedTokens = persistentState.tokens;
+let pendingState = persistentState.pendingState;
+
+function persistState() {
+  const encryptedTokens = savedTokens ? encryptTokens(savedTokens) : null;
+  if (savedTokens && !encryptedTokens) {
+    console.warn("Google tokens are not being persisted because GOOGLE_CLIENT_SECRET is unavailable.");
+  }
+  const state = {
+    version: 1,
+    encryptedTokens,
+    pendingState,
+    recentTopics: typeof recentTopics !== "undefined" ? recentTopics.slice(0, 20) : persistentState.recentTopics
+  };
+  const temporary = stateFile + ".tmp";
+  persistentFs.writeFileSync(temporary, JSON.stringify(state), { mode: 0o600 });
+  persistentFs.renameSync(temporary, stateFile);
+  try { persistentFs.chmodSync(stateFile, 0o600); } catch (_) {}
+}
+oauth2Client.on("tokens", (updatedTokens) => {
+  savedTokens = { ...savedTokens, ...updatedTokens };
+  try { persistState(); } catch (error) { console.error("Could not persist refreshed Google tokens:", error.message); }
+});
 
 function getYouTube() {
   if (!savedTokens) throw new Error("Google account is not connected. Visit /auth/google first.");
@@ -43,7 +126,12 @@ app.get("/", (_req, res) => {
 });
 
 app.get("/health", (_req, res) => {
-  res.json({ status: "online", googleConfigured: required.every(k => !!process.env[k]), connected: !!savedTokens });
+  res.json({
+    status: "online",
+    googleConfigured: required.every(k => !!process.env[k]),
+    connected: !!savedTokens,
+    persistence: { enabled: true, storage: dataDir, stateFile: "bot-state.json", encryptedTokens: !!tokenEncryptionKey }
+  });
 });
 
 app.get("/auth/google", (_req, res) => {
@@ -51,6 +139,7 @@ app.get("/auth/google", (_req, res) => {
     return res.status(503).send("Google OAuth environment variables are not configured.");
   }
   pendingState = crypto.randomBytes(24).toString("hex");
+  persistState();
   const url = oauth2Client.generateAuthUrl({
     access_type: "offline",
     prompt: "consent",
@@ -66,11 +155,13 @@ app.get("/oauth2callback", async (req, res) => {
       return res.status(400).send("Invalid or expired OAuth state. Start again at /auth/google.");
     }
     pendingState = null;
+    persistState();
     if (req.query.error) return res.status(400).send("Google authorization was not completed.");
     const { tokens } = await oauth2Client.getToken(req.query.code);
     savedTokens = { ...savedTokens, ...tokens };
     oauth2Client.setCredentials(savedTokens);
-    res.send("اتصال گوگل موفق بود. برای بررسی کانال به /channel بروید.");
+    persistState();
+    res.send("اتصال گوگل موفق بود و اطلاعات اتصال به‌صورت رمزگذاری‌شده ذخیره شد. برای بررسی کانال به /channel بروید.");
   } catch (error) {
     console.error("OAuth callback failed:", error.message);
     res.status(500).send("خطا در اتصال گوگل. تنظیمات OAuth را بررسی کنید.");
@@ -168,7 +259,7 @@ const topicPool = [
   { category: "فرهنگ و معماری", topics: ["راز معماری خانه‌های کویری چیست؟", "چرا گنبدهای ایرانی کاشی‌کاری می‌شوند؟", "قدمت نوروز به کجا می‌رسد؟", "چرا بازارهای قدیمی ایران سرپوشیده‌اند؟"] },
   { category: "طبیعت و جغرافیا", topics: ["چرا ایران چهار فصل متفاوت دارد؟", "بلندترین قله‌های ایران چه ویژگی‌هایی دارند؟", "غارهای نمکی ایران چگونه شکل می‌گیرند؟", "جزیره هرمز چرا رنگارنگ است؟"] }
 ];
-const recentTopics = [];
+const recentTopics = persistentState.recentTopics;
 async function researchTopic(topic) {
   const headers = { "User-Agent": "YouTubeSmartBot/1.0 (educational channel; contact: support@example.com)" };
   const searchTerm = String(topic).replace(/[؟?]/g, "").trim();
@@ -217,6 +308,7 @@ function chooseTopic() {
   const chosen = choices[Math.floor(Math.random() * choices.length)] || { topic: "شگفتی‌های ایران", category: "دانستنی‌های ایران" };
   recentTopics.unshift(chosen.topic);
   recentTopics.splice(20);
+  persistState();
   return chosen;
 }
 // One-call daily content plan: chooses one topic and returns research plus a reviewable Shorts script.
@@ -488,6 +580,9 @@ app.get("/api/video", async (_req, res) => {
     if (!res.headersSent) res.status(502).json({ error: "ساخت ویدیو ناموفق بود. لطفاً دوباره تلاش کنید.", detail: error.message });
   }
 });
+
+// Create the state file immediately so storage readiness is visible after startup.
+persistState();
 
 app.listen(process.env.PORT || 3000, () => {
   console.log(`YouTube Smart Bot listening on port ${process.env.PORT || 3000}`);
