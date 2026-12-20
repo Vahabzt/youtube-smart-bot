@@ -413,24 +413,21 @@ async function createShortVideo(plan) {
   const dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), "yt-smart-"));
   try {
     const sections = plan.script;
-    const audioParts = [];
-    let narrationAvailable = true;
-    for (const section of sections) {
-      const textPart = String(section.text || "").slice(0, 190);
-      const ttsUrl = "https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl=fa&ttsspeed=1&q=" + encodeURIComponent(textPart);
-      try {
-        const ttsResponse = await fetch(ttsUrl, { headers: { "User-Agent": "Mozilla/5.0" } });
-        if (!ttsResponse.ok) throw new Error("Persian voice service returned HTTP " + ttsResponse.status);
-        audioParts.push(Buffer.from(await ttsResponse.arrayBuffer()));
-      } catch (voiceError) {
-        console.warn("Persian narration unavailable; creating caption-only video:", voiceError.message);
-        narrationAvailable = false;
-        audioParts.length = 0;
-        break;
-      }
+    const audioFiles = [];
+    // Persian spoken narration is mandatory: never silently return a muted video.
+    for (let n = 0; n < sections.length; n++) {
+      const textPart = String(sections[n].text || "").slice(0, 190);
+      const ttsUrl = "https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl=fa&ttsspeed=0.92&q=" + encodeURIComponent(textPart);
+      const ttsResponse = await fetch(ttsUrl, {
+        headers: { "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/120 Safari/537.36" }
+      });
+      if (!ttsResponse.ok) throw new Error("Persian voice generation failed (HTTP " + ttsResponse.status + ").");
+      const audioBuffer = Buffer.from(await ttsResponse.arrayBuffer());
+      if (audioBuffer.length < 1000) throw new Error("Persian voice service returned an empty audio segment.");
+      const audioPath = path.join(dir, "voice" + n + ".mp3");
+      await fs.promises.writeFile(audioPath, audioBuffer);
+      audioFiles.push(audioPath);
     }
-    const audioPath = path.join(dir, "voice.mp3");
-    if (narrationAvailable && audioParts.length) await fs.promises.writeFile(audioPath, Buffer.concat(audioParts));
     const slides = [];
     for (let n = 0; n < sections.length; n++) {
       const slidePath = path.join(dir, "slide" + n + ".jpg");
@@ -446,13 +443,16 @@ async function createShortVideo(plan) {
       return "[" + n + ":v]scale=1080:1920,zoompan=z='min(zoom+0.0007,1.13)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=" + frames + ":s=1080x1920:fps=30,setsar=1,format=yuv420p[v" + n + "]";
     }).join(";") + ";" +
       slides.map((_, n) => "[v" + n + "]").join("") + "concat=n=" + slides.length + ":v=1:a=0[outv]";
-    if (narrationAvailable && audioParts.length) args.push("-i", audioPath);
-    args.push("-filter_complex", filter, "-map", "[outv]", "-t", String(duration),
-      "-r", "30", "-c:v", "libx264", "-preset", "veryfast", "-crf", "24");
-    if (narrationAvailable && audioParts.length) args.push("-map", slides.length + ":a", "-c:a", "aac", "-b:a", "128k");
+    for (const audioPath of audioFiles) args.push("-i", audioPath);
+    const audioInputs = audioFiles.map((_, n) => "[" + (slides.length + n) + ":a]aresample=44100[a" + n + "]").join(";");
+    const audioConcat = audioFiles.map((_, n) => "[a" + n + "]").join("") + "concat=n=" + audioFiles.length + ":v=0:a=1[aout]";
+    args.push("-filter_complex", filter + ";" + audioInputs + ";" + audioConcat,
+      "-map", "[outv]", "-map", "[aout]", "-t", String(duration),
+      "-r", "30", "-c:v", "libx264", "-preset", "veryfast", "-crf", "24",
+      "-c:a", "aac", "-b:a", "128k", "-af", "apad");
     args.push("-movflags", "+faststart", path.join(dir, "short.mp4"));
     await runFile(ffmpegPath, args, { timeout: 120000, maxBuffer: 1024 * 1024 * 4 });
-    return { dir, file: path.join(dir, "short.mp4") };
+    return { dir, file: path.join(dir, "short.mp4"), hasNarration: true, voice: "Persian AI voice" };
   } catch (error) {
     await fs.promises.rm(dir, { recursive: true, force: true });
     throw error;
@@ -469,6 +469,7 @@ app.get("/api/video", async (_req, res) => {
     if (!script || !research?.url) return res.status(422).json({ error: "برای این موضوع منبع معتبر پیدا نشد؛ ویدیو ساخته نشد." });
     generated = await createShortVideo({ ...picked, research, script });
     res.setHeader("Content-Type", "video/mp4");
+    res.setHeader("X-Video-Narration", "Persian AI voice");
     res.setHeader("Content-Disposition", 'attachment; filename="danestaniha-iran-short.mp4"');
     res.setHeader("Cache-Control", "no-store");
     const stream = fs.createReadStream(generated.file);
