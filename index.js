@@ -432,6 +432,28 @@ app.get("/api/queue", (_req, res) => {
     lastTrendScanAt
   });
 });
+function readJsonStringAfter(text, marker) {
+  const start = text.indexOf(marker);
+  if (start < 0) return null;
+  const quote = text.indexOf('"', start + marker.length - 1);
+  if (quote < 0) return null;
+  let escaped = false;
+  for (let i = quote + 1; i < text.length; i++) {
+    if (escaped) { escaped = false; continue; }
+    if (text[i] === "\\") { escaped = true; continue; }
+    if (text[i] === '"') {
+      try { return JSON.parse(text.slice(quote, i + 1)); } catch (_) { return null; }
+    }
+  }
+  return null;
+}
+function readSimpleTextAfter(text, marker) {
+  const start = text.indexOf(marker);
+  if (start < 0) return null;
+  const valueStart = start + marker.length;
+  const end = text.indexOf('"', valueStart);
+  return end < 0 ? null : text.slice(valueStart, end);
+}
 async function scanTrendingClips() {
   const intervalMs = 2 * 60 * 60 * 1000;
   const last = lastTrendScanAt ? Date.parse(lastTrendScanAt) : 0;
@@ -445,12 +467,13 @@ async function scanTrendingClips() {
     });
     if (!rssResponse.ok) throw new Error("Google Trends RSS HTTP " + rssResponse.status);
     const rss = await rssResponse.text();
-    const trendTerms = [...rss.matchAll(/<item>([\\s\\S]*?)<\\/item>/gi)]
-      .map(match => {
-        const title = match[1].match(/<title>([\\s\\S]*?)<\\/title>/i);
-        return title ? decodeXml(title[1].replace(/<!\\[CDATA\\[|\\]\\]>/g, "").trim()) : "";
-      })
-      .filter(Boolean).slice(0, 6);
+    const trendTerms = rss.split("<item>").slice(1).map(block => {
+      const item = block.split("</item>")[0];
+      const begin = item.indexOf("<title>");
+      const finish = item.indexOf("</title>");
+      if (begin < 0 || finish < 0) return "";
+      return decodeXml(item.slice(begin + 7, finish).replace("<![CDATA[", "").replace("]]>", "").trim());
+    }).filter(Boolean).slice(0, 6);
     const seen = new Set(trendClips.map(item => item.videoId));
     const found = [];
     for (const term of trendTerms) {
@@ -462,28 +485,27 @@ async function scanTrendingClips() {
         });
         if (!response.ok) continue;
         const html = await response.text();
-        const matches = [...html.matchAll(/"videoId":"([A-Za-z0-9_-]{11})"/g)];
-        for (const match of matches.slice(0, 12)) {
-          const videoId = match[1];
-          if (seen.has(videoId)) continue;
-          const pos = match.index || 0;
-          const segment = html.slice(pos, pos + 5000);
-          const titleMatch = segment.match(/"title":\\{"runs":\\[\\{"text":"((?:\\\\.|[^"\\\\])*)"/);
-          if (!titleMatch) continue;
-          let title = titleMatch[1];
-          try { title = JSON.parse('"' + title + '"'); } catch (_) {}
-          const viewMatch = segment.match(/"viewCountText":\\{"simpleText":"([^"]+)"/);
-          const publishedMatch = segment.match(/"publishedTimeText":\\{"simpleText":"([^"]+)"/);
-          const channelMatch = segment.match(/"ownerText":\\{"runs":\\[\\{"text":"([^"]+)"/);
+        let cursor = 0;
+        let addedForTerm = 0;
+        while (addedForTerm < 12 && found.length < 12) {
+          const marker = '"videoId":"';
+          const at = html.indexOf(marker, cursor);
+          if (at < 0) break;
+          cursor = at + marker.length;
+          const videoId = html.slice(cursor, cursor + 11);
+          if (!/^[A-Za-z0-9_-]{11}$/.test(videoId) || seen.has(videoId)) continue;
+          const segment = html.slice(at, at + 6000);
+          const title = readJsonStringAfter(segment, '"text":');
+          if (!title) continue;
           const entry = {
             id: crypto.randomUUID(),
             videoId,
             title: String(title).slice(0, 300),
             url: "https://www.youtube.com/watch?v=" + videoId,
             trendTerm: term,
-            views: viewMatch ? decodeXml(viewMatch[1]) : null,
-            published: publishedMatch ? decodeXml(publishedMatch[1]) : null,
-            channel: channelMatch ? decodeXml(channelMatch[1]) : null,
+            views: readSimpleTextAfter(segment, '"viewCountText":{"simpleText":"'),
+            published: readSimpleTextAfter(segment, '"publishedTimeText":{"simpleText":"'),
+            channel: readJsonStringAfter(segment, '"ownerText":{"runs":[{"text":'),
             discoveredAt: new Date().toISOString(),
             status: "rights_check_required",
             rightsStatus: "unknown",
@@ -491,7 +513,7 @@ async function scanTrendingClips() {
           };
           found.push(entry);
           seen.add(videoId);
-          if (found.length >= 12) break;
+          addedForTerm++;
         }
       } catch (error) {
         console.warn("Trending YouTube search failed for a term:", error.message);
