@@ -698,6 +698,32 @@ async function uploadOneOpenLicensedVideo() {
     const ext = item.mime === "video/webm" ? ".webm" : item.mime === "video/ogg" ? ".ogv" : ".mp4";
     filePath = persistentPath.join(dataDir, "commons-" + crypto.randomUUID() + ext);
     persistentFs.writeFileSync(filePath, bytes, { mode: 0o600 });
+
+    // Decode the entire source and require a genuine 8–12 minute video before upload.
+    let mediaDurationSeconds;
+    try {
+      const decoded = await runFile(ffmpegPath, ["-i", filePath, "-f", "null", "-"], {
+        timeout: 180000,
+        maxBuffer: 4 * 1024 * 1024
+      });
+      const durationMatch = String(decoded.stderr || "").match(/Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)/);
+      if (!durationMatch) throw new Error("Could not read the source video's duration.");
+      mediaDurationSeconds = Number(durationMatch[1]) * 3600 + Number(durationMatch[2]) * 60 + Number(durationMatch[3]);
+      if (mediaDurationSeconds < 480 || mediaDurationSeconds > 720) {
+        item.status = "duration_rejected";
+        item.lastError = "Source duration " + Math.round(mediaDurationSeconds) + "s is outside the required 8–12 minute range.";
+        item.durationSeconds = Math.round(mediaDurationSeconds);
+        persistState();
+        return { uploaded: false, reason: "video_duration_out_of_range", durationSeconds: item.durationSeconds };
+      }
+      item.durationSeconds = Math.round(mediaDurationSeconds);
+    } catch (validationError) {
+      item.status = "validation_failed";
+      item.lastError = String(validationError.message || "Video decode validation failed.").slice(0, 250);
+      persistState();
+      return { uploaded: false, reason: "video_decode_validation_failed" };
+    }
+
     const youtube = getYouTube();
     const attribution = "Source: " + item.url + "\nCreator: " + item.artist + "\nLicense: " + item.license + (item.licenseUrl ? " (" + item.licenseUrl + ")" : "");
     const result = await youtube.videos.insert({
