@@ -10,6 +10,10 @@ const run = promisify(execFile);
 const W = 720, H = 1280, FPS = 30;
 const UA = "YouTubeSmartBot/3.0 (educational video; Wikimedia Commons attribution)";
 const clamp = (n, lo, hi) => Math.max(lo, Math.min(hi, n));
+function allowedCommonsImageLicense(name) {
+  const value = String(name || "").toLowerCase().replace(/\s+/g, " ").trim();
+  return /^(cc0(?: 1\.0)?|public domain(?: mark 1\.0)?|cc by (?:1\.0|2\.0|2\.5|3\.0|4\.0))$/.test(value);
+}
 
 async function commonsImages(term, limit = 5) {
   try {
@@ -27,11 +31,12 @@ async function commonsImages(term, limit = 5) {
       const plain = v => String(v?.value || "").replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
       return {
         url: info.thumburl || info.url, title: p.title || "",
-        artist: plain(meta.Artist) || "Wikimedia Commons contributor",
-        license: plain(meta.LicenseShortName) || "See source page",
+        artist: plain(meta.Artist),
+        license: plain(meta.LicenseShortName),
+        licenseUrl: plain(meta.LicenseUrl),
         source: info.descriptionurl || ""
       };
-    }).filter(x => x.url && /\.(jpe?g|png|webp)(\?|$)/i.test(x.url));
+    }).filter(x => x.url && /\.(jpe?g|png|webp)(\?|$)/i.test(x.url) && allowedCommonsImageLicense(x.license) && (!/^cc by\b/i.test(x.license) || !!x.artist));
   } catch (_) { return []; }
 }
 
@@ -108,8 +113,10 @@ function makeOverlay(plan, section, index, total, credit) {
   ctx.font = 'bold 22px "Noto Naskh Arabic"';
   ctx.fillText("دانستنی‌های ایران", W - 44, H - 31);
   if (credit) {
-    ctx.textAlign = "left"; ctx.fillStyle = "rgba(255,255,255,.72)";
-    ctx.font = "13px sans-serif"; ctx.fillText("تصویر: Wikimedia Commons", 44, 112);
+    ctx.textAlign = "left"; ctx.fillStyle = "rgba(255,255,255,.82)";
+    ctx.font = "12px sans-serif";
+    const attribution = [credit.artist || "Wikimedia Commons", credit.license, credit.licenseUrl, credit.source].filter(Boolean).join(" | ");
+    ctx.fillText(attribution.slice(0, 150), 44, 112);
   }
   return canvas.toBuffer("image/png");
 }
@@ -140,7 +147,7 @@ function makeLandscapeOverlay(plan, section, index, total, credit) {
     ctx.direction = "ltr"; ctx.textAlign = "left";
     ctx.fillStyle = "rgba(255,255,255,.82)";
     ctx.font = "12px sans-serif";
-    const attribution = [credit.artist, credit.license, credit.source].filter(Boolean).join(" | ");
+    const attribution = [credit.artist || "Wikimedia Commons", credit.license, credit.licenseUrl, credit.source].filter(Boolean).join(" | ");
     ctx.fillText(attribution.slice(0, 150), 54, height - 48);
   }
   ctx.fillStyle = "rgba(255,255,255,.25)"; ctx.fillRect(54, height - 34, width - 108, 5);
@@ -214,7 +221,7 @@ async function createCinematicVideo(plan) {
       const overlayPath = path.join(dir, "overlay-" + i + ".png");
       await fs.promises.writeFile(overlayPath, landscape
         ? makeLandscapeOverlay(plan, section, i, sections.length, item)
-        : makeOverlay(plan, section, i, sections.length, item.license));
+        : makeOverlay(plan, section, i, sections.length, item));
       const audioDuration = landscape ? await getMediaDuration(audioPath) : null;
       if (landscape && (audioDuration < 8 || audioDuration > 100)) {
         throw new Error("Quality gate: narration scene duration is outside the safe 8-100 second range.");
