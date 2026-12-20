@@ -730,7 +730,7 @@ function startTopicScheduler() {
     await uploadOneOpenLicensedVideo();
   };
   setTimeout(check, 8000);
-  setInterval(check, 60 * 1000);
+  setInterval(check, intervalMs);
 }
 
 // One-call daily content plan: chooses one topic and returns research plus a reviewable Shorts script.
