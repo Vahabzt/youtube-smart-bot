@@ -1193,45 +1193,92 @@ async function scanChannelAnalytics(force = false) {
       metrics: "views,estimatedMinutesWatched,averageViewDuration,subscribersGained,likes,comments,shares",
       dimensions: "video",
       sort: "-views",
-      maxResults: 20
+      maxResults: 30
     });
     const headers = (report.data.columnHeaders || []).map(x => x.name);
     const rows = (report.data.rows || []).map(row => Object.fromEntries(headers.map((key, i) => [key, row[i]])));
     const insights = [];
+    const totalViews = rows.reduce((sum, x) => sum + Number(x.views || 0), 0);
+    const totalSubs = rows.reduce((sum, x) => sum + Number(x.subscribersGained || 0), 0);
+    const totalMinutes = rows.reduce((sum, x) => sum + Number(x.estimatedMinutesWatched || 0), 0);
     if (!rows.length) {
-      insights.push({ type: "data", text: "در بازه ۲۸ روزه هنوز داده تحلیلی قابل استفاده‌ای از یوتیوب دریافت نشد؛ بعد از افزایش بازدید دوباره بررسی می‌شود." });
+      insights.push({ type: "data", text: "در بازه ۲۸ روزه هنوز داده تحلیلی قابل استفاده‌ای از یوتیوب دریافت نشد؛ بعد از ثبت داده‌های بیشتر دوباره بررسی می‌شود." });
     } else {
-      const top = rows.slice(0, 5);
-      const totalViews = rows.reduce((sum, x) => sum + Number(x.views || 0), 0);
-      const totalSubs = rows.reduce((sum, x) => sum + Number(x.subscribersGained || 0), 0);
-      insights.push({ type: "summary", text: "در ۲۸ روز اخیر، ویدیوهای برتر گزارش‌شده " + totalViews + " بازدید و " + totalSubs + " مشترک جذب‌شده داشته‌اند." });
-      for (const item of top) {
-        const avg = Number(item.averageViewDuration || 0);
-        const views = Number(item.views || 0);
-        const subs = Number(item.subscribersGained || 0);
+      insights.push({ type: "summary", text: "در ۲۸ روز اخیر، " + rows.length + " ویدیو در گزارش بررسی شد؛ مجموع بازدید " + totalViews + "، زمان تماشا " + Math.round(totalMinutes) + " دقیقه و مشترک جذب‌شده " + totalSubs + " نفر." });
+      for (const item of rows.slice(0, 5)) {
         insights.push({
-          type: "top_video",
-          videoId: item.video,
-          title: item.video,
-          views,
-          averageViewDurationSeconds: avg,
-          subscribersGained: subs,
-          text: "ویدیوی " + item.video + ": " + views + " بازدید، میانگین تماشا " + Math.round(avg) + " ثانیه و " + subs + " مشترک جذب‌شده."
+          type: "top_video", videoId: item.video, title: item.video,
+          views: Number(item.views || 0),
+          averageViewDurationSeconds: Number(item.averageViewDuration || 0),
+          subscribersGained: Number(item.subscribersGained || 0),
+          text: "ویدیوی " + item.video + ": " + Number(item.views || 0) + " بازدید، میانگین تماشا " + Math.round(Number(item.averageViewDuration || 0)) + " ثانیه و " + Number(item.subscribersGained || 0) + " مشترک جذب‌شده."
         });
       }
-      const conversion = totalViews ? totalSubs / totalViews : 0;
-      insights.push({
-        type: "recommendation",
-        text: conversion < 0.002
-          ? "آزمون دعوت به دنبال‌کردن را در پایان ویدیوها بهتر کن؛ دعوت باید کوتاه، طبیعی و مرتبط با ارزش محتوای کانال باشد."
-          : "دعوت به دنبال‌کردن و موضوعات ویدیوهای موفق را حفظ کن و چند نسخه تازه با همان الگوی محتوایی آزمایش کن."
-      });
+      const compactRows = rows.slice(0, 20).map(x => ({
+        videoId: String(x.video || ""),
+        views: Number(x.views || 0),
+        watchMinutes: Number(x.estimatedMinutesWatched || 0),
+        averageViewDurationSeconds: Number(x.averageViewDuration || 0),
+        subscribersGained: Number(x.subscribersGained || 0),
+        likes: Number(x.likes || 0),
+        comments: Number(x.comments || 0),
+        shares: Number(x.shares || 0)
+      }));
+      let learned = null;
+      if (process.env.GROQ_API_KEY) {
+        try {
+          const ai = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+            method: "POST",
+            headers: { "Authorization": "Bearer " + process.env.GROQ_API_KEY, "Content-Type": "application/json" },
+            body: JSON.stringify({
+              model: "openai/gpt-oss-120b",
+              temperature: 0.25,
+              max_completion_tokens: 1100,
+              messages: [
+                { role: "system", content: "تو موتور یادگیری و بهینه‌سازی یک کانال فارسی یوتیوب هستی. فقط بر اساس داده‌های واقعی ورودی تحلیل کن؛ هیچ عدد، عنوان، علت یا روندی را جعل نکن. اگر نمونه یا داده کم است صریحاً بگو. خروجی فقط JSON معتبر با کلیدهای summary، strengths، weaknesses، nextExperiments، productionRules و confidence باشد. strengths و weaknesses و nextExperiments و productionRules آرایه‌ای از رشته‌های کوتاه فارسی باشند. حداکثر 3 مورد برای هر آرایه. پیشنهادها باید قابل آزمون باشند: هوک آغازین، طول ویدیو، موضوع، روایت، دعوت به دنبال‌کردن و تعامل. از اسپم، خرید دنبال‌کننده، لایک/سابسکرایب ساختگی و نقض حق نشر دوری کن. این تحلیل فقط توصیه تولید می‌کند و اجازه تغییر کد، انتشار یا هزینه‌کرد ندارد." },
+                { role: "user", content: "آمار واقعی ۲۸ روز کامل کانال (ردیف‌ها بر اساس بازدید مرتب‌اند): " + JSON.stringify(compactRows) + "\nبر اساس همین داده‌ها چرخه یادگیری بعدی را بساز." }
+              ]
+            }),
+            signal: AbortSignal.timeout(25000)
+          });
+          if (ai.ok) {
+            const payload = await ai.json();
+            const raw = String(payload.choices?.[0]?.message?.content || "").replace(/^\s*```(?:json)?/i, "").replace(/```\s*$/, "").trim();
+            const parsed = JSON.parse(raw);
+            const arr = key => Array.isArray(parsed[key]) ? parsed[key].map(v => String(v).slice(0, 240)).slice(0, 3) : [];
+            learned = {
+              type: "ai_learning",
+              summary: String(parsed.summary || "تحلیل هوش مصنوعی آماده شد.").slice(0, 500),
+              strengths: arr("strengths"),
+              weaknesses: arr("weaknesses"),
+              nextExperiments: arr("nextExperiments"),
+              productionRules: arr("productionRules"),
+              confidence: String(parsed.confidence || "نامشخص").slice(0, 40),
+              generatedAt: new Date().toISOString()
+            };
+          } else {
+            console.warn("AI analytics learner returned HTTP", ai.status);
+          }
+        } catch (error) {
+          console.warn("AI analytics learning unavailable; retaining measured metrics:", error.message);
+        }
+      }
+      if (learned) insights.push(learned);
+      else {
+        const conversion = totalViews ? totalSubs / totalViews : 0;
+        insights.push({
+          type: "recommendation",
+          text: conversion < 0.002
+            ? "آزمون دعوت کوتاه و طبیعی به دنبال‌کردن را در پایان ویدیوها اجرا کن؛ این پیشنهاد به‌دلیل محدودیت دسترسی هوش مصنوعی از قواعد پایه استفاده می‌کند."
+            : "موضوعات و قالب ویدیوهای موفق را با چند آزمایش تازه ادامه بده؛ این پیشنهاد به‌دلیل محدودیت دسترسی هوش مصنوعی از قواعد پایه استفاده می‌کند."
+        });
+      }
     }
     growthInsights.splice(0, growthInsights.length, ...insights);
     lastAnalyticsScanAt = new Date().toISOString();
     persistState();
-    console.log("Channel analytics learning scan completed:", rows.length, "video rows.");
-    return { scanned: true, videos: rows.length, lastScanAt: lastAnalyticsScanAt, insights };
+    console.log("Channel analytics AI learning cycle completed:", rows.length, "video rows.");
+    return { scanned: true, videos: rows.length, aiLearning: insights.some(x => x.type === "ai_learning"), lastScanAt: lastAnalyticsScanAt, insights };
   } catch (error) {
     const message = String(error.message || "");
     console.warn("Channel analytics scan failed:", message);
