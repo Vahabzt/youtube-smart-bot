@@ -590,11 +590,19 @@ async function scanOpenLicensedVideos() {
   if (openMediaBusy.value) return { scanned: false, reason: "busy" };
   openMediaBusy.value = true;
   try {
-    const terms = [...new Set(trendClips.slice(0, 12).map(x => x.trendTerm).filter(Boolean))].slice(0, 4);
-    if (!terms.length) terms.push("Iran");
+    const categories = [
+      { category: "رازهای تاریخی ایران", term: "Iran ancient history Persepolis" },
+      { category: "اسرار جهان", term: "mysterious places landmarks" },
+      { category: "فضا و سیارات", term: "space planets astronomy" },
+      { category: "حیوانات شگفت‌انگیز", term: "wildlife animals" },
+      { category: "فناوری و هوش مصنوعی", term: "robotics artificial intelligence" },
+      { category: "عجایب طبیعت", term: "natural wonders waterfalls volcano" },
+      { category: "دانستنی‌های عجیب و واقعی", term: "science unusual facts" }
+    ];
     const seen = new Set(trendClips.map(x => x.commonsPageId).filter(Boolean));
     const additions = [];
-    for (const term of terms) {
+    for (const entry of categories) {
+      const { category, term } = entry;
       const url = "https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrsearch=" +
         encodeURIComponent(term + " filemime:video") +
         "&gsrnamespace=6&gsrlimit=8&prop=imageinfo&iiprop=url|extmetadata|mime&iiurlwidth=640&format=json&origin=*";
@@ -604,15 +612,19 @@ async function scanOpenLicensedVideos() {
       for (const page of Object.values(data.query?.pages || {})) {
         const info = page.imageinfo?.[0], meta = info?.extmetadata || {};
         const license = String(meta.LicenseShortName?.value || "").replace(/<[^>]*>/g, "").trim();
-        if (!info?.url || !String(info.mime || "").startsWith("video/") || !allowedCommonsLicense(license) || seen.has(String(page.pageid))) continue;
+        const mime = String(info?.mime || "").toLowerCase();
+        const artistText = String(meta.Artist?.value || "").replace(/<[^>]*>/g, "").trim();
+        if (!info?.url || !["video/mp4", "video/webm", "video/ogg"].includes(mime) ||
+            !allowedCommonsLicense(license) || (license.toLowerCase().startsWith("cc by") && !artistText) ||
+            seen.has(String(page.pageid))) continue;
         additions.push({
           id: crypto.randomUUID(), commonsPageId: String(page.pageid), title: String(page.title || "").replace(/^File:/, ""),
           url: info.descriptionurl || "https://commons.wikimedia.org/wiki/" + encodeURIComponent(page.title),
-          downloadUrl: info.url, mime: info.mime, license,
+          downloadUrl: info.url, mime, license,
           licenseUrl: meta.LicenseUrl?.value || null,
-          artist: String(meta.Artist?.value || "نامشخص").replace(/<[^>]*>/g, "").slice(0, 500),
+          artist: (artistText || "نامشخص").slice(0, 500),
           attribution: String(meta.AttributionRequired?.value || "").toLowerCase() === "true",
-          trendTerm: term, discoveredAt: new Date().toISOString(),
+          trendTerm: term, category, discoveredAt: new Date().toISOString(),
           status: "license_verified", source: "Wikimedia Commons",
           note: "مجوز فایل بررسی شده؛ شرایط انتساب باید در توضیحات ویدیو درج شود."
         });
@@ -641,7 +653,12 @@ async function uploadOneOpenLicensedVideo() {
     const response = await fetch(item.downloadUrl, { headers: { "User-Agent": "YouTubeSmartBot/1.0" }, signal: AbortSignal.timeout(90000) });
     if (!response.ok) throw new Error("Media download HTTP " + response.status);
     const bytes = Buffer.from(await response.arrayBuffer());
-    if (!bytes.length || bytes.length > 100 * 1024 * 1024) throw new Error("Media file is empty or exceeds 100 MB.");
+    if (bytes.length < 16 || bytes.length > 100 * 1024 * 1024) throw new Error("Media file is empty, too small, or exceeds 100 MB.");
+    const validContainer =
+      (item.mime === "video/mp4" && bytes.toString("ascii", 4, 8) === "ftyp") ||
+      (item.mime === "video/webm" && bytes.subarray(0, 4).equals(Buffer.from([0x1a, 0x45, 0xdf, 0xa3]))) ||
+      (item.mime === "video/ogg" && bytes.subarray(0, 4).toString("ascii") === "OggS");
+    if (!validContainer) throw new Error("Downloaded file failed basic video integrity validation.");
     const ext = item.mime === "video/webm" ? ".webm" : item.mime === "video/ogg" ? ".ogv" : ".mp4";
     filePath = persistentPath.join(dataDir, "commons-" + crypto.randomUUID() + ext);
     persistentFs.writeFileSync(filePath, bytes, { mode: 0o600 });
@@ -650,7 +667,7 @@ async function uploadOneOpenLicensedVideo() {
     const result = await youtube.videos.insert({
       part: ["snippet", "status"],
       requestBody: {
-        snippet: { title: (item.title + " | دانستنی‌های ایران").slice(0, 100), description: "ویدیوی دارای مجوز بازاستفاده از Wikimedia Commons.\n\n" + attribution + "\n\nبازنشر با رعایت شرایط مجوز انجام شده است.", categoryId: "27", defaultLanguage: "fa", tags: ["دانستنی‌های ایران", "ویدیوی آزاد", "Creative Commons"] },
+        snippet: { title: ((item.category || "دانستنی‌ها") + " | " + item.title + " | دانستنی‌های ایران").slice(0, 100), description: "دسته: " + (item.category || "دانستنی‌ها") + "\n\nویدیوی دارای مجوز بازاستفاده از Wikimedia Commons.\n\n" + attribution + "\n\nبازنشر با رعایت شرایط مجوز انجام شده است.", categoryId: "27", defaultLanguage: "fa", tags: ["دانستنی‌های ایران", item.category || "دانستنی‌ها", "ویدیوی آزاد", "Creative Commons"] },
         status: { privacyStatus: "public", selfDeclaredMadeForKids: false }
       },
       media: { body: persistentFs.createReadStream(filePath), mimeType: item.mime },
@@ -679,7 +696,7 @@ app.get("/api/trends", (_req, res) => {
     lastScanAt: lastTrendScanAt,
     count: trendClips.length,
     items: trendClips.slice(0, 100),
-    publishingPolicy: "YouTube third-party videos are never downloaded. Only Commons files with CC0, Public Domain or CC BY licenses are eligible for private upload with attribution."
+    publishingPolicy: "YouTube third-party videos are never downloaded. Only Commons MP4/WebM/Ogg files with CC0, Public Domain or CC BY licenses are eligible for public upload with attribution after file-integrity checks."
   });
 });
 async function uploadOneTrendingOriginalShort() {
@@ -746,15 +763,20 @@ function startTopicScheduler() {
   const intervalMs = 2 * 60 * 60 * 1000;
   const check = async () => {
     const last = lastScheduledTopicAt ? Date.parse(lastScheduledTopicAt) : 0;
-    const hotUpload = await uploadOneTrendingOriginalShort();
-    if (hotUpload.uploaded) console.log("Public quality-checked trending Short upload confirmed:", hotUpload.videoId);
     await scanTrendingClips();
     if (!last || Date.now() - last >= intervalMs) await addScheduledTopic();
     await scanGrowthOpportunities(false);
     await scanChannelAnalytics(false);
     const lastOpenScan = trendClips.find(item => item.source === "Wikimedia Commons")?.discoveredAt;
-    if (!lastOpenScan || Date.now() - Date.parse(lastOpenScan) >= intervalMs) await scanOpenLicensedVideos();
-    // Do not auto-upload raw third-party clips: only edited, quality-checked original videos are auto-published.
+    if (!lastOpenScan || Date.now() - Date.parse(lastOpenScan) >= intervalMs) {
+      await scanOpenLicensedVideos();
+    }
+    const readyUpload = await uploadOneOpenLicensedVideo();
+    if (readyUpload.uploaded) {
+      console.log("Public open-license video upload confirmed:", readyUpload.videoId, readyUpload.title);
+    } else {
+      console.log("Open-license upload not completed:", readyUpload.reason || "no_candidate");
+    }
   };
   setTimeout(check, 8000);
   setInterval(check, intervalMs);
