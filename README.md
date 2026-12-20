@@ -1,6 +1,6 @@
 # YouTube Smart Bot
 
-Express service for connecting a YouTube channel through Google OAuth.
+Express service for reading public YouTube uploads without OAuth, with optional Google OAuth for authenticated channel access.
 
 ## Current endpoints
 - `/` service landing page
@@ -8,7 +8,8 @@ Express service for connecting a YouTube channel through Google OAuth.
 - `/auth/google` start Google OAuth
 - `/oauth2callback` OAuth callback
 - `/channel` fetch the authenticated channel profile and statistics
-- `/videos` list recent uploads (optional `?limit=10`, maximum 50)
+- `/videos` list recent uploads for the authenticated channel (OAuth)
+- `/public-feed` list recent public uploads without Google OAuth (defaults to `@danestaniha_iran`; optionally use `?handle=CHANNEL_HANDLE`)
 
 ## Required environment variables
 Set these in the hosting provider (for example Koyeb):
@@ -19,7 +20,7 @@ Set these in the hosting provider (for example Koyeb):
 
 Never commit real credentials or OAuth tokens.
 
-## Google OAuth setup
+## Public feed (no Google Cloud setup required)\nThe `/public-feed` endpoint resolves the channel handle and reads YouTube public RSS. It does not need Google OAuth credentials or a Google Cloud project. It only exposes public uploads and cannot manage or publish videos.\n\n## Google OAuth setup
 Enable YouTube Data API v3 in the Google Cloud project. Configure the OAuth consent screen and add the deployed callback URL as an authorized redirect URI. The app requests the YouTube OAuth scope; the channel owner must explicitly approve it at Google's consent screen.
 
 ## Important deployment/security note
