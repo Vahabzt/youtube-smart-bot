@@ -612,13 +612,17 @@ async function scanOpenLicensedVideos() {
       for (const page of Object.values(data.query?.pages || {})) {
         const info = page.imageinfo?.[0], meta = info?.extmetadata || {};
         const license = String(meta.LicenseShortName?.value || "").replace(/<[^>]*>/g, "").trim();
-        if (!info?.url || !String(info.mime || "").startsWith("video/") || !allowedCommonsLicense(license) || seen.has(String(page.pageid))) continue;
+        const mime = String(info?.mime || "").toLowerCase();
+        const artistText = String(meta.Artist?.value || "").replace(/<[^>]*>/g, "").trim();
+        if (!info?.url || !["video/mp4", "video/webm", "video/ogg"].includes(mime) ||
+            !allowedCommonsLicense(license) || (license.toLowerCase().startsWith("cc by") && !artistText) ||
+            seen.has(String(page.pageid))) continue;
         additions.push({
           id: crypto.randomUUID(), commonsPageId: String(page.pageid), title: String(page.title || "").replace(/^File:/, ""),
           url: info.descriptionurl || "https://commons.wikimedia.org/wiki/" + encodeURIComponent(page.title),
-          downloadUrl: info.url, mime: info.mime, license,
+          downloadUrl: info.url, mime, license,
           licenseUrl: meta.LicenseUrl?.value || null,
-          artist: String(meta.Artist?.value || "نامشخص").replace(/<[^>]*>/g, "").slice(0, 500),
+          artist: (artistText || "نامشخص").slice(0, 500),
           attribution: String(meta.AttributionRequired?.value || "").toLowerCase() === "true",
           trendTerm: term, category, discoveredAt: new Date().toISOString(),
           status: "license_verified", source: "Wikimedia Commons",
@@ -649,7 +653,12 @@ async function uploadOneOpenLicensedVideo() {
     const response = await fetch(item.downloadUrl, { headers: { "User-Agent": "YouTubeSmartBot/1.0" }, signal: AbortSignal.timeout(90000) });
     if (!response.ok) throw new Error("Media download HTTP " + response.status);
     const bytes = Buffer.from(await response.arrayBuffer());
-    if (!bytes.length || bytes.length > 100 * 1024 * 1024) throw new Error("Media file is empty or exceeds 100 MB.");
+    if (bytes.length < 16 || bytes.length > 100 * 1024 * 1024) throw new Error("Media file is empty, too small, or exceeds 100 MB.");
+    const validContainer =
+      (item.mime === "video/mp4" && bytes.toString("ascii", 4, 8) === "ftyp") ||
+      (item.mime === "video/webm" && bytes.subarray(0, 4).equals(Buffer.from([0x1a, 0x45, 0xdf, 0xa3]))) ||
+      (item.mime === "video/ogg" && bytes.subarray(0, 4).toString("ascii") === "OggS");
+    if (!validContainer) throw new Error("Downloaded file failed basic video integrity validation.");
     const ext = item.mime === "video/webm" ? ".webm" : item.mime === "video/ogg" ? ".ogv" : ".mp4";
     filePath = persistentPath.join(dataDir, "commons-" + crypto.randomUUID() + ext);
     persistentFs.writeFileSync(filePath, bytes, { mode: 0o600 });
@@ -687,7 +696,7 @@ app.get("/api/trends", (_req, res) => {
     lastScanAt: lastTrendScanAt,
     count: trendClips.length,
     items: trendClips.slice(0, 100),
-    publishingPolicy: "YouTube third-party videos are never downloaded. Only Commons files with CC0, Public Domain or CC BY licenses are eligible for public upload with attribution after quality checks."
+    publishingPolicy: "YouTube third-party videos are never downloaded. Only Commons MP4/WebM/Ogg files with CC0, Public Domain or CC BY licenses are eligible for public upload with attribution after file-integrity checks."
   });
 });
 async function uploadOneTrendingOriginalShort() {
