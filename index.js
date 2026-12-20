@@ -286,6 +286,94 @@ app.get("/api/script", async (_req, res) => {
   }
 });
 
+
+const fs = require("fs");
+const os = require("os");
+const path = require("path");
+const { promisify } = require("util");
+const { execFile } = require("child_process");
+const runFile = promisify(execFile);
+const sharp = require("sharp");
+const ffmpegPath = require("ffmpeg-static");
+const googleTts = require("google-tts-api");
+
+function xmlEscape(value) {
+  return String(value || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+function makeSlideSvg(heading, body, index, total, source) {
+  const lines = [];
+  const words = String(body || "").split(/\s+/);
+  let line = "";
+  for (const word of words) {
+    if ((line + " " + word).trim().length > 27 && line) { lines.push(line); line = word; }
+    else line = (line + " " + word).trim();
+  }
+  if (line) lines.push(line);
+  const visible = lines.slice(0, 5);
+  const bodySvg = visible.map((item, n) =>
+    '<text x="900" y="' + (470 + n * 82) + '" text-anchor="end" font-size="43" fill="#ffffff">' + xmlEscape(item) + '</text>'
+  ).join("");
+  return '<svg width="1080" height="1920" xmlns="http://www.w3.org/2000/svg"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#102b46"/><stop offset="1" stop-color="#176b70"/></linearGradient></defs><rect width="1080" height="1920" fill="url(#g)"/><circle cx="890" cy="240" r="260" fill="#ffffff" opacity=".06"/><circle cx="120" cy="1650" r="360" fill="#ffffff" opacity=".05"/><text x="900" y="190" text-anchor="end" font-size="42" fill="#b9e8dd">دانستنی‌های ایران</text><text x="900" y="340" text-anchor="end" font-size="58" font-weight="bold" fill="#ffd166">' + xmlEscape(heading) + '</text>' + bodySvg + '<text x="900" y="1740" text-anchor="end" font-size="30" fill="#d7e8ef">وهاب طرهان | ربات هوشمند</text><text x="900" y="1820" text-anchor="end" font-size="24" fill="#b9d1d9">' + (index + 1) + ' / ' + total + (source ? '  •  منبع: ویکی‌پدیا' : '') + '</text></svg>';
+}
+async function createShortVideo(plan) {
+  const dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), "yt-smart-"));
+  try {
+    const sections = plan.script;
+    const audioParts = [];
+    for (const section of sections) {
+      const textPart = String(section.text || "").slice(0, 190);
+      const result = await googleTts.getAudioBase64(textPart, { lang: "fa", slow: false, host: "https://translate.google.com" });
+      audioParts.push(Buffer.from(result.audioContent, "base64"));
+    }
+    const audioPath = path.join(dir, "voice.mp3");
+    await fs.promises.writeFile(audioPath, Buffer.concat(audioParts));
+    const slides = [];
+    for (let n = 0; n < sections.length; n++) {
+      const slidePath = path.join(dir, "slide" + n + ".jpg");
+      const svg = makeSlideSvg(n === 0 ? plan.topic : sections[n].section, sections[n].text, n, sections.length, plan.research?.url);
+      await sharp(Buffer.from(svg)).jpeg({ quality: 88 }).toFile(slidePath);
+      slides.push(slidePath);
+    }
+    const duration = Math.max(12, sections.reduce((sum, s) => sum + Number(s.seconds || 10), 0));
+    const args = [];
+    for (let n = 0; n < slides.length; n++) args.push("-loop", "1", "-t", String(Number(sections[n].seconds || 10)), "-i", slides[n]);
+    args.push("-i", audioPath, "-filter_complex",
+      slides.map((_, n) => "[" + n + ":v]scale=1080:1920,setsar=1,format=yuv420p[v" + n + "]").join(";") + ";" +
+      slides.map((_, n) => "[v" + n + "]").join("") + "concat=n=" + slides.length + ":v=1:a=0[outv]",
+      "-map", "[outv]", "-map", slides.length + ":a", "-t", String(duration),
+      "-r", "30", "-c:v", "libx264", "-preset", "veryfast", "-crf", "24", "-c:a", "aac", "-b:a", "128k", "-shortest", "-movflags", "+faststart",
+      path.join(dir, "short.mp4"));
+    await runFile(ffmpegPath, args, { timeout: 120000, maxBuffer: 1024 * 1024 * 4 });
+    return { dir, file: path.join(dir, "short.mp4") };
+  } catch (error) {
+    await fs.promises.rm(dir, { recursive: true, force: true });
+    throw error;
+  }
+}
+
+// Creates a downloadable vertical MP4. No YouTube login or auto-publishing is required.
+app.get("/api/video", async (_req, res) => {
+  let generated;
+  try {
+    const picked = chooseTopic();
+    const research = await researchTopic(picked.topic);
+    const script = buildShortScript(picked.topic, research);
+    if (!script || !research?.url) return res.status(422).json({ error: "برای این موضوع منبع معتبر پیدا نشد؛ ویدیو ساخته نشد." });
+    generated = await createShortVideo({ ...picked, research, script });
+    res.setHeader("Content-Type", "video/mp4");
+    res.setHeader("Content-Disposition", 'attachment; filename="danestaniha-iran-short.mp4"');
+    res.setHeader("Cache-Control", "no-store");
+    const stream = fs.createReadStream(generated.file);
+    stream.on("close", () => fs.promises.rm(generated.dir, { recursive: true, force: true }).catch(() => {}));
+    stream.on("error", () => fs.promises.rm(generated.dir, { recursive: true, force: true }).catch(() => {}));
+    stream.pipe(res);
+  } catch (error) {
+    console.error("Video generation failed:", error.message);
+    if (generated?.dir) await fs.promises.rm(generated.dir, { recursive: true, force: true }).catch(() => {});
+    if (!res.headersSent) res.status(502).json({ error: "ساخت ویدیو ناموفق بود. لطفاً دوباره تلاش کنید.", detail: error.message });
+  }
+});
+
 app.listen(process.env.PORT || 3000, () => {
   console.log(`YouTube Smart Bot listening on port ${process.env.PORT || 3000}`);
 });
