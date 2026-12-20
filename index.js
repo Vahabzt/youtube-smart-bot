@@ -622,8 +622,8 @@ async function scanTrendingClips() {
 
 const openMediaBusy = { value: false };
 function allowedCommonsLicense(name) {
-  const v = String(name || "").toLowerCase();
-  return /^(cc0|public domain|cc by [1-4](?:\.0)?)$/.test(v.trim());
+  const v = String(name || "").toLowerCase().replace(/\s+/g, " ").trim();
+  return /^(cc0(?: 1\.0)?|public domain(?: mark 1\.0)?|cc by (?:1\.0|2\.0|2\.5|3\.0|4\.0))$/.test(v);
 }
 async function scanOpenLicensedVideos() {
   if (openMediaBusy.value) return { scanned: false, reason: "busy" };
@@ -653,14 +653,16 @@ async function scanOpenLicensedVideos() {
         const license = String(meta.LicenseShortName?.value || "").replace(/<[^>]*>/g, "").trim();
         const mime = String(info?.mime || "").toLowerCase();
         const artistText = String(meta.Artist?.value || "").replace(/<[^>]*>/g, "").trim();
+        const licenseUrl = String(meta.LicenseUrl?.value || "").replace(/<[^>]*>/g, "").trim();
         if (!info?.url || !["video/mp4", "video/webm", "video/ogg"].includes(mime) ||
-            !allowedCommonsLicense(license) || (license.toLowerCase().startsWith("cc by") && !artistText) ||
+            !allowedCommonsLicense(license) ||
+            (license.toLowerCase().startsWith("cc by") && (!artistText || !licenseUrl)) ||
             seen.has(String(page.pageid))) continue;
         additions.push({
           id: crypto.randomUUID(), commonsPageId: String(page.pageid), title: String(page.title || "").replace(/^File:/, ""),
           url: info.descriptionurl || "https://commons.wikimedia.org/wiki/" + encodeURIComponent(page.title),
           downloadUrl: info.url, mime, license,
-          licenseUrl: meta.LicenseUrl?.value || null,
+          licenseUrl: licenseUrl || null,
           artist: (artistText || "نامشخص").slice(0, 500),
           attribution: String(meta.AttributionRequired?.value || "").toLowerCase() === "true",
           trendTerm: term, category, discoveredAt: new Date().toISOString(),
