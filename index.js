@@ -4,6 +4,7 @@ const { google } = require("googleapis");
 require("dotenv").config();
 
 const app = express();
+const { createCinematicVideo } = require("./cinematic-video");
 app.use(express.json());
 
 const required = ["GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "GOOGLE_REDIRECT_URI"];
@@ -472,7 +473,7 @@ app.get("/api/video", async (_req, res) => {
     const research = await researchTopic(picked.topic);
     const script = buildShortScript(picked.topic, research);
     if (!script || !research?.url) return res.status(422).json({ error: "برای این موضوع منبع معتبر پیدا نشد؛ ویدیو ساخته نشد." });
-    generated = await createShortVideo({ ...picked, research, script });
+    generated = await createCinematicVideo({ ...picked, research, script });
     res.setHeader("Content-Type", "video/mp4");
     res.setHeader("X-Video-Narration", "Persian AI voice");
     res.setHeader("Content-Disposition", 'attachment; filename="danestaniha-iran-short.mp4"');
