@@ -203,9 +203,11 @@ app.get("/health", (_req, res) => {
     scheduler: {
       active: true,
       intervalHours: 2,
+      categories: topicPool.map(group => group.category),
       lastTopicAddedAt: lastScheduledTopicAt,
       queuedTopics: contentQueue.length,
-      lastTrendScanAt
+      lastTrendScanAt,
+      uploadCooldownUntil: openUploadCooldownUntil
     },
     videoPipeline: {
       currentFormat: "short-form plus on-demand 16:9 long-form generator",
@@ -493,6 +495,7 @@ async function addScheduledTopic() {
 app.get("/api/queue", (_req, res) => {
   res.json({
     channel: "دانستنی‌های ایران",
+    categories: topicPool.map(group => group.category),
     intervalHours: 2,
     automaticScheduler: true,
     lastAddedAt: lastScheduledTopicAt,
