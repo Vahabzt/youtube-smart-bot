@@ -168,6 +168,27 @@ const topicPool = [
   { category: "طبیعت و جغرافیا", topics: ["چرا ایران چهار فصل متفاوت دارد؟", "بلندترین قله‌های ایران چه ویژگی‌هایی دارند؟", "غارهای نمکی ایران چگونه شکل می‌گیرند؟", "جزیره هرمز چرا رنگارنگ است؟"] }
 ];
 const recentTopics = [];
+async function researchTopic(topic) {
+  const searchTerm = encodeURIComponent(String(topic).replace(/[؟?]/g, ""));
+  const response = await fetch("https://fa.wikipedia.org/api/rest_v1/page/summary/" + searchTerm, {
+    headers: { "User-Agent": "YouTubeSmartBot/1.0 (educational channel)" }
+  });
+  if (!response.ok) return null;
+  const data = await response.json();
+  if (!data.extract) return null;
+  return { title: data.title, extract: data.extract, url: data.content_urls?.desktop?.page || null };
+}
+
+function buildShortScript(topic, research) {
+  if (!research?.extract) return null;
+  const fact = research.extract.trim();
+  return [
+    { section: "قلاب", seconds: 5, text: "یک حقیقت جالب درباره «" + topic + "» وجود دارد که شاید نشنیده باشی!" },
+    { section: "روایت", seconds: 30, text: fact },
+    { section: "پایان", seconds: 7, text: "این هم یک دانستنی دیگر از ایران. برای دیدن موضوع‌های بیشتر، کانال دانستنی‌های ایران را دنبال کن." }
+  ];
+}
+
 function chooseTopic() {
   const choices = topicPool.flatMap(group => group.topics.map(topic => ({ topic, category: group.category })))
     .filter(item => !recentTopics.includes(item.topic));
@@ -176,6 +197,32 @@ function chooseTopic() {
   recentTopics.splice(20);
   return chosen;
 }
+// One-call daily content plan: chooses one topic and returns research plus a reviewable Shorts script.
+app.get("/api/plan", async (_req, res) => {
+  const picked = chooseTopic();
+  try {
+    const research = await researchTopic(picked.topic);
+    const script = buildShortScript(picked.topic, research);
+    res.json({
+      channel: "دانستنی‌های ایران",
+      format: "YouTube Shorts",
+      generatedAt: new Date().toISOString(),
+      category: picked.category,
+      topic: picked.topic,
+      research,
+      script,
+      durationTargetSeconds: 42,
+      status: script ? "ready_for_review" : "research_needed",
+      readyForReview: !!script,
+      publishingEnabled: false,
+      publishingBlocker: script ? "برای انتشار، اتصال Google OAuth و تولید فایل ویدیویی/گویندگی لازم است." : "منبع پژوهشی معتبر خودکار پیدا نشد؛ این موضوع نباید بدون بررسی منتشر شود."
+    });
+  } catch (error) {
+    console.error("Daily plan generation failed:", error.message);
+    res.status(502).json({ error: "ساخت برنامه محتوایی انجام نشد؛ دوباره تلاش کنید." });
+  }
+});
+
 app.get("/api/idea", async (_req, res) => {
   try {
     const picked = chooseTopic();
