@@ -342,9 +342,37 @@ function makeSlideImage(heading, body, index, total, source) {
   gradient.addColorStop(1, "#176b70");
   ctx.fillStyle = gradient;
   ctx.fillRect(0, 0, 1080, 1920);
-  ctx.fillStyle = "rgba(255,255,255,0.06)";
-  ctx.beginPath(); ctx.arc(890, 240, 260, 0, Math.PI * 2); ctx.fill();
-  ctx.beginPath(); ctx.arc(120, 1650, 360, 0, Math.PI * 2); ctx.fill();
+  // Colorful cartoon landscape illustration, composed from vector shapes.
+  const scene = ctx.createLinearGradient(0, 420, 1080, 1390);
+  scene.addColorStop(0, "#75c8d6");
+  scene.addColorStop(1, "#f5c46b");
+  ctx.fillStyle = scene;
+  ctx.fillRect(0, 420, 1080, 970);
+  // Sun and soft clouds
+  ctx.fillStyle = "#ffe08a";
+  ctx.beginPath(); ctx.arc(820, 650, 118, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = "rgba(255,255,255,0.82)";
+  for (const [x,y,s] of [[230,650,1],[510,560,.72],[900,850,.55]]) {
+    ctx.beginPath(); ctx.arc(x,y,48*s,0,Math.PI*2); ctx.arc(x+48*s,y-22*s,58*s,0,Math.PI*2); ctx.arc(x+100*s,y,44*s,0,Math.PI*2); ctx.fill();
+  }
+  // Layered mountains
+  ctx.fillStyle = "#477f82";
+  ctx.beginPath(); ctx.moveTo(0,1120); ctx.lineTo(220,760); ctx.lineTo(420,1120); ctx.lineTo(650,800); ctx.lineTo(900,1140); ctx.lineTo(1080,900); ctx.lineTo(1080,1390); ctx.lineTo(0,1390); ctx.fill();
+  ctx.fillStyle = "#2d686c";
+  ctx.beginPath(); ctx.moveTo(0,1250); ctx.lineTo(260,930); ctx.lineTo(520,1250); ctx.lineTo(780,960); ctx.lineTo(1080,1280); ctx.lineTo(1080,1390); ctx.lineTo(0,1390); ctx.fill();
+  // Cartoon landmark / Persian arch
+  ctx.fillStyle = "#f4d29a";
+  ctx.fillRect(360, 930, 360, 320);
+  ctx.fillRect(320, 900, 440, 55);
+  ctx.fillStyle = "#b66d45";
+  ctx.fillRect(395, 1000, 72, 250);
+  ctx.fillRect(613, 1000, 72, 250);
+  ctx.beginPath(); ctx.arc(540, 1005, 110, Math.PI, 0); ctx.lineTo(650, 1005); ctx.lineTo(430,1005); ctx.fill();
+  ctx.fillStyle = "#1f5260";
+  ctx.fillRect(490, 1060, 100, 190);
+  // Floating decorative dots
+  ctx.fillStyle = "rgba(255,255,255,0.7)";
+  for (let i=0;i<18;i++) { const x=35+(i*137)%1010, y=470+(i*83)%830; ctx.beginPath(); ctx.arc(x,y,5+(i%3)*3,0,Math.PI*2); ctx.fill(); }
 
   ctx.direction = "rtl";
   ctx.textAlign = "right";
@@ -413,7 +441,10 @@ async function createShortVideo(plan) {
     const duration = Math.max(12, sections.reduce((sum, s) => sum + Number(s.seconds || 10), 0));
     const args = [];
     for (let n = 0; n < slides.length; n++) args.push("-loop", "1", "-t", String(Number(sections[n].seconds || 10)), "-i", slides[n]);
-    const filter = slides.map((_, n) => "[" + n + ":v]scale=1080:1920,setsar=1,format=yuv420p[v" + n + "]").join(";") + ";" +
+    const filter = slides.map((_, n) => {
+      const frames = Math.max(30, Math.round(Number(sections[n].seconds || 10) * 30));
+      return "[" + n + ":v]scale=1080:1920,zoompan=z='min(zoom+0.0007,1.13)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=" + frames + ":s=1080x1920:fps=30,setsar=1,format=yuv420p[v" + n + "]";
+    }).join(";") + ";" +
       slides.map((_, n) => "[v" + n + "]").join("") + "concat=n=" + slides.length + ":v=1:a=0[outv]";
     if (narrationAvailable && audioParts.length) args.push("-i", audioPath);
     args.push("-filter_complex", filter, "-map", "[outv]", "-t", String(duration),
