@@ -369,9 +369,11 @@ async function createShortVideo(plan) {
     for (let n = 0; n < slides.length; n++) args.push("-loop", "1", "-t", String(Number(sections[n].seconds || 10)), "-i", slides[n]);
     const filter = slides.map((_, n) => "[" + n + ":v]scale=1080:1920,setsar=1,format=yuv420p[v" + n + "]").join(";") + ";" +
       slides.map((_, n) => "[v" + n + "]").join("") + "concat=n=" + slides.length + ":v=1:a=0[outv]";
+    if (narrationAvailable && audioParts.length) args.push("-i", audioPath);
     args.push("-filter_complex", filter, "-map", "[outv]", "-t", String(duration),
-      "-r", "30", "-c:v", "libx264", "-preset", "veryfast", "-crf", "24", "-movflags", "+faststart");
-    if (narrationAvailable && audioParts.length) args.push("-i", audioPath, "-map", slides.length + ":a", "-c:a", "aac", "-b:a", "128k");
+      "-r", "30", "-c:v", "libx264", "-preset", "veryfast", "-crf", "24");
+    if (narrationAvailable && audioParts.length) args.push("-map", slides.length + ":a", "-c:a", "aac", "-b:a", "128k");
+    args.push("-movflags", "+faststart", path.join(dir, "short.mp4"));
     await runFile(ffmpegPath, args, { timeout: 120000, maxBuffer: 1024 * 1024 * 4 });
     return { dir, file: path.join(dir, "short.mp4") };
   } catch (error) {
