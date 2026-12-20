@@ -1033,24 +1033,42 @@ async function buildLongFormVideoScript(topic, research) {
       headers: { "Authorization": "Bearer " + process.env.GROQ_API_KEY, "Content-Type": "application/json" },
       body: JSON.stringify({
         model: "openai/gpt-oss-120b",
-        temperature: 0.35,
-        max_completion_tokens: 8000,
+        temperature: 0.25,
+        max_completion_tokens: 12000,
+        response_format: { type: "json_object" },
         messages: [
-          { role: "system", content: "تو نویسنده مستند بلند فارسی برای کانال دانستنی‌های ایران هستی. فقط JSON معتبر و بدون Markdown برگردان. یک سناریوی مستند ۱۰ دقیقه‌ای در ۱۲ بخش پیوسته بساز. فقط از اطلاعات منبع داده‌شده استفاده کن؛ هیچ تاریخ، عدد، نام، علت یا نقل‌قولی را از خودت نساز. اگر منبع برای ادعایی کافی نیست، آن ادعا را حذف کن. هر بخش حدود ۱۲۵ تا ۱۳۵ کلمه فارسی گفتاری و روان داشته باشد. مجموع متن ۱۵۰۰ تا ۱۶۰۰ کلمه باشد. اگر پیش‌نویس کوتاه شد، هر بخش را با جزئیات مستند، توضیح روشن و پیوند روایی گسترش بده؛ تکرار و حاشیه‌روی ممنوع است. شروع در ۱۵ ثانیه اول قلاب قوی و صادقانه داشته باشد؛ میانه روایت با مثال و توضیح روشن پیش برود؛ پایان جمع‌بندی و دعوت طبیعی به دنبال‌کردن کانال داشته باشد. از تکرار، اغراق، تیتر گمراه‌کننده و ادعاهای قطعی بدون پشتوانه پرهیز کن. ساختار JSON: کلید sections و دقیقاً ۱۲ شیء با کلیدهای section و text." },
+          { role: "system", content: "تو نویسنده مستند بلند فارسی برای کانال دانستنی‌های ایران هستی. فقط یک شیء JSON معتبر با کلید sections برگردان. سناریو دقیقاً ۱۲ بخش پیوسته داشته باشد و هر بخش کلیدهای section و text داشته باشد. متن گفتاری و روان، مجموعاً ۱۴۰۰ تا ۱۵۵۰ کلمه فارسی باشد. هر بخش حدود ۱۱۵ تا ۱۳۰ کلمه باشد. فقط از اطلاعات منبع استفاده کن و هیچ تاریخ، عدد، نام، علت یا نقل‌قولی را نساز. شروع قلاب صادقانه، میانه توضیحی و پایان جمع‌بندی و دعوت طبیعی به دنبال‌کردن کانال داشته باشد. از تکرار و حاشیه‌روی پرهیز کن. JSON را کامل ببند و هیچ متن دیگری خارج از JSON ننویس." },
           { role: "user", content: "موضوع: " + topic + "\nمنبع: " + research.title + "\nمتن منبع:\n" + research.extract + "\nفقط واقعیت‌های پشتیبانی‌شده را در سناریو بیاور." }
         ]
       }),
       signal: AbortSignal.timeout(60000)
     });
-    if (!response.ok) return null;
+    if (!response.ok) {
+      console.warn("Long-form AI provider returned HTTP", response.status);
+      return null;
+    }
     const data = await response.json();
-    const raw = data.choices?.[0]?.message?.content || "";
+    const choice = data.choices?.[0];
+    const raw = choice?.message?.content || "";
+    if (!raw.trim() || choice?.finish_reason === "length") {
+      console.warn("Long-form AI response was empty or truncated:", choice?.finish_reason || "empty");
+      return null;
+    }
     const cleaned = raw.replace(/^\s*```(?:json)?/i, "").replace(/```\s*$/, "").trim();
-    const parsed = JSON.parse(cleaned);
-    if (!Array.isArray(parsed.sections) || parsed.sections.length !== 12) return null;
+    let parsed;
+    try {
+      parsed = JSON.parse(cleaned);
+    } catch (parseError) {
+      console.warn("Long-form AI returned invalid JSON:", parseError.message, "responseChars:", cleaned.length);
+      return null;
+    }
+    if (!Array.isArray(parsed.sections) || parsed.sections.length !== 12) {
+      console.warn("Long-form AI returned an unexpected section count:", parsed.sections?.length || 0);
+      return null;
+    }
     const sections = parsed.sections.map((item, index) => ({
       section: String(item.section || ("بخش " + (index + 1))).slice(0, 55),
-      text: String(item.text || "").trim().slice(0, 1200)
+      text: String(item.text || "").trim().slice(0, 1600)
     }));
     const wordCount = sections.reduce((sum, item) => sum + item.text.split(/\s+/).filter(Boolean).length, 0);
     if (sections.some(item => item.text.length < 250) || wordCount < 1400 || wordCount > 1700) {
