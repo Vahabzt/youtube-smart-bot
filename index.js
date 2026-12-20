@@ -293,7 +293,7 @@ app.get("/public-feed", async (req, res) => {
     const entries = [...xml.matchAll(/<entry>([\s\S]*?)<\/entry>/g)].map((match) => {
       const entry = match[1];
       const read = (tag) => {
-        const found = entry.match(new RegExp("<" + tag + ">([\\s\\S]*?)</" + tag + ">"));
+        const found = entry.match(new RegExp("<" + tag + ">([\s\\S]*?)</" + tag + ">"));
         return found ? decodeXml(found[1]) : null;
       };
       const videoId = read("yt:videoId");
@@ -1045,14 +1045,14 @@ async function buildLongFormVideoScript(topic, research) {
     if (!response.ok) return null;
     const data = await response.json();
     const raw = data.choices?.[0]?.message?.content || "";
-    const cleaned = raw.replace(/^\\s*```(?:json)?/i, "").replace(/```\\s*$/, "").trim();
+    const cleaned = raw.replace(/^\s*```(?:json)?/i, "").replace(/```\s*$/, "").trim();
     const parsed = JSON.parse(cleaned);
     if (!Array.isArray(parsed.sections) || parsed.sections.length !== 12) return null;
     const sections = parsed.sections.map((item, index) => ({
       section: String(item.section || ("بخش " + (index + 1))).slice(0, 55),
       text: String(item.text || "").trim().slice(0, 1200)
     }));
-    const wordCount = sections.reduce((sum, item) => sum + item.text.split(/\\s+/).filter(Boolean).length, 0);
+    const wordCount = sections.reduce((sum, item) => sum + item.text.split(/\s+/).filter(Boolean).length, 0);
     if (sections.some(item => item.text.length < 250) || wordCount < 1100 || wordCount > 1450) {
       console.warn("Long-form script rejected by length quality gate:", wordCount);
       return null;
@@ -1091,7 +1091,7 @@ async function buildProfessionalVideoScript(topic, research) {
     if (!response.ok) return fallback;
     const data = await response.json();
     const raw = data.choices?.[0]?.message?.content || "";
-    const jsonText = raw.replace(/^\\s*```(?:json)?/i, "").replace(/```\\s*$/, "").trim();
+    const jsonText = raw.replace(/^\s*```(?:json)?/i, "").replace(/```\s*$/, "").trim();
     const parsed = JSON.parse(jsonText);
     if (!Array.isArray(parsed.sections) || parsed.sections.length !== 4) return fallback;
     const sections = parsed.sections.map((item, index) => ({
