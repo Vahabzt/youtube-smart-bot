@@ -576,6 +576,40 @@ async function createShortVideo(plan) {
   }
 }
 
+async function buildProfessionalVideoScript(topic, research) {
+  const fallback = buildShortScript(topic, research);
+  if (!process.env.GROQ_API_KEY || !research?.extract) return fallback;
+  try {
+    const response = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+      method: "POST",
+      headers: { "Authorization": "Bearer " + process.env.GROQ_API_KEY, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        model: "openai/gpt-oss-120b", temperature: 0.65, max_completion_tokens: 1800,
+        messages: [
+          { role: "system", content: "تو نویسنده و کارگردان حرفه‌ای ویدیوهای مستند کوتاه فارسی برای کانال دانستنی‌های ایران هستی. فقط JSON معتبر برگردان، بدون markdown. متن‌ها گفتاری، جذاب و دقیق باشند و هیچ واقعیتی خارج از منبع پژوهش اختراع نکن. دقیقاً 4 بخش به ترتیب قلاب، زمینه، کشف اصلی، پایان بساز. هر بخش دارای section و seconds و text باشد. مجموع زمان حدود 45 تا 55 ثانیه و هر بخش 8 تا 16 ثانیه باشد. پایان دعوت کوتاه به دنبال‌کردن کانال داشته باشد." },
+          { role: "user", content: "موضوع: " + topic + "\nمنبع پژوهش: " + research.extract.slice(0, 5000) + "\nساختار JSON: {\\"sections\\":[{\\"section\\":\\"قلاب\\",\\"seconds\\":10,\\"text\\":\\"متن\\\"}]}" }
+        ]
+      }),
+      signal: AbortSignal.timeout(25000)
+    });
+    if (!response.ok) return fallback;
+    const data = await response.json();
+    const raw = data.choices?.[0]?.message?.content || "";
+    const jsonText = raw.replace(/^\\s*```(?:json)?/i, "").replace(/```\\s*$/, "").trim();
+    const parsed = JSON.parse(jsonText);
+    if (!Array.isArray(parsed.sections) || parsed.sections.length !== 4) return fallback;
+    const sections = parsed.sections.map((item, index) => ({
+      section: String(item.section || ["قلاب", "زمینه", "کشف اصلی", "پایان"][index]).slice(0, 40),
+      seconds: Math.max(8, Math.min(16, Number(item.seconds) || 12)),
+      text: String(item.text || "").trim().slice(0, 650)
+    }));
+    return sections.some(item => item.text.length < 35) ? fallback : sections;
+  } catch (error) {
+    console.warn("Professional AI script fallback:", error.message);
+    return fallback;
+  }
+}
+
 // Creates a downloadable vertical MP4. No YouTube login or auto-publishing is required.
 app.get("/api/video", async (_req, res) => {
   let generated;
@@ -585,7 +619,7 @@ app.get("/api/video", async (_req, res) => {
       ? { category: "درخواست کاربر", topic: requestedTopic }
       : chooseTopic();
     const research = await researchTopic(picked.topic);
-    const script = buildShortScript(picked.topic, research);
+    const script = await buildProfessionalVideoScript(picked.topic, research);
     if (!script || !research?.url) return res.status(422).json({ error: "برای این موضوع منبع معتبر پیدا نشد؛ ویدیو ساخته نشد." });
     generated = await createCinematicVideo({ ...picked, research, script });
     res.setHeader("Content-Type", "video/mp4");
