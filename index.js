@@ -1036,6 +1036,7 @@ async function buildLongFormVideoScript(topic, research) {
         temperature: 0.25,
         max_completion_tokens: 6000,
         response_format: { type: "json_object" },
+        reasoning_format: "hidden",
         messages: [
           { role: "system", content: "تو نویسنده مستند بلند فارسی برای کانال دانستنی‌های ایران هستی. فقط یک شیء JSON معتبر با کلید sections برگردان. سناریو دقیقاً ۱۲ بخش پیوسته داشته باشد و هر بخش کلیدهای section و text داشته باشد. متن گفتاری و روان، مجموعاً ۱۴۰۰ تا ۱۵۵۰ کلمه فارسی باشد. هر بخش حدود ۱۱۵ تا ۱۳۰ کلمه باشد. فقط از اطلاعات منبع استفاده کن و هیچ تاریخ، عدد، نام، علت یا نقل‌قولی را نساز. شروع قلاب صادقانه، میانه توضیحی و پایان جمع‌بندی و دعوت طبیعی به دنبال‌کردن کانال داشته باشد. از تکرار و حاشیه‌روی پرهیز کن. JSON را کامل ببند و هیچ متن دیگری خارج از JSON ننویس." },
           { role: "user", content: "موضوع: " + topic + "\nمنبع: " + research.title + "\nمتن منبع:\n" + research.extract + "\nفقط واقعیت‌های پشتیبانی‌شده را در سناریو بیاور." }
@@ -1044,7 +1045,8 @@ async function buildLongFormVideoScript(topic, research) {
       signal: AbortSignal.timeout(60000)
     });
     if (!response.ok) {
-      console.warn("Long-form AI provider returned HTTP", response.status);
+      const providerError = (await response.text()).slice(0, 1200);
+      console.warn("Long-form AI provider returned HTTP", response.status, providerError);
       return null;
     }
     const data = await response.json();
