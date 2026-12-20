@@ -768,7 +768,7 @@ async function uploadOneTrendingOriginalShort() {
     const script = await buildProfessionalVideoScript(topic, research);
     if (!script || !research?.url) throw new Error("No reliable research source found.");
     generated = await createCinematicVideo({ category: "موضوع داغ روز", topic, research, script });
-    const creditLines = (generated.credits || []).map(item => [item.title, item.artist, item.license, item.source].filter(Boolean).join(" — "));
+    const creditLines = (generated.credits || []).map(item => [item.title, item.artist, item.license, item.licenseUrl, item.source].filter(Boolean).join(" — "));
     const title = (topic + " | دانستنی‌های ایران #Shorts").slice(0, 100);
     const description = (script.map(part => part.text).join("\\n\\n") + "\\n\\nمنبع پژوهش: " + research.url +
       (creditLines.length ? "\\n\\nاعتبار تصاویر:\\n" + creditLines.join("\\n") : "") +
@@ -1286,7 +1286,7 @@ app.post("/api/publish", async (req, res) => {
     }
 
     generated = await createCinematicVideo({ ...picked, research, script });
-    const creditLines = (generated.credits || []).map(item => [item.title, item.artist, item.license, item.source].filter(Boolean).join(" — "));
+    const creditLines = (generated.credits || []).map(item => [item.title, item.artist, item.license, item.licenseUrl, item.source].filter(Boolean).join(" — "));
     const title = String(req.body.title || (picked.topic + " | دانستنی‌های ایران #Shorts")).slice(0, 100);
     const description = String(req.body.description || (script.map(part => part.text).join("\\n\\n") + "\\n\\nمنبع پژوهش: " + research.url + (creditLines.length ? "\\n\\nاعتبار تصاویر:\\n" + creditLines.join("\\n") : "") + "\\n\\n#دانستنی_های_ایران #ایران #Shorts")).slice(0, 5000);
     const youtube = getYouTube();
