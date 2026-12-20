@@ -293,7 +293,7 @@ app.get("/public-feed", async (req, res) => {
     const entries = [...xml.matchAll(/<entry>([\s\S]*?)<\/entry>/g)].map((match) => {
       const entry = match[1];
       const read = (tag) => {
-        const found = entry.match(new RegExp("<" + tag + ">([\s\\S]*?)</" + tag + ">"));
+        const found = entry.match(new RegExp("<" + tag + ">([\\s\\S]*?)</" + tag + ">"));
         return found ? decodeXml(found[1]) : null;
       };
       const videoId = read("yt:videoId");
@@ -1036,7 +1036,7 @@ async function buildLongFormVideoScript(topic, research) {
         temperature: 0.35,
         max_completion_tokens: 8000,
         messages: [
-          { role: "system", content: "تو نویسنده مستند بلند فارسی برای کانال دانستنی‌های ایران هستی. فقط JSON معتبر و بدون Markdown برگردان. یک سناریوی مستند ۱۰ دقیقه‌ای در ۱۲ بخش پیوسته بساز. فقط از اطلاعات منبع داده‌شده استفاده کن؛ هیچ تاریخ، عدد، نام، علت یا نقل‌قولی را از خودت نساز. اگر منبع برای ادعایی کافی نیست، آن ادعا را حذف کن. هر بخش ۸۰ تا ۱۳۰ کلمه فارسی گفتاری و روان داشته باشد. مجموع متن ۱۱۰۰ تا ۱۴۵۰ کلمه باشد. شروع در ۱۵ ثانیه اول قلاب قوی و صادقانه داشته باشد؛ میانه روایت با مثال و توضیح روشن پیش برود؛ پایان جمع‌بندی و دعوت طبیعی به دنبال‌کردن کانال داشته باشد. از تکرار، اغراق، تیتر گمراه‌کننده و ادعاهای قطعی بدون پشتوانه پرهیز کن. ساختار JSON: کلید sections و دقیقاً ۱۲ شیء با کلیدهای section و text." },
+          { role: "system", content: "تو نویسنده مستند بلند فارسی برای کانال دانستنی‌های ایران هستی. فقط JSON معتبر و بدون Markdown برگردان. یک سناریوی مستند ۱۰ دقیقه‌ای در ۱۲ بخش پیوسته بساز. فقط از اطلاعات منبع داده‌شده استفاده کن؛ هیچ تاریخ، عدد، نام، علت یا نقل‌قولی را از خودت نساز. اگر منبع برای ادعایی کافی نیست، آن ادعا را حذف کن. هر بخش حدود ۱۰۵ تا ۱۲۵ کلمه فارسی گفتاری و روان داشته باشد. مجموع متن ۱۲۵۰ تا ۱۴۵۰ کلمه باشد. شروع در ۱۵ ثانیه اول قلاب قوی و صادقانه داشته باشد؛ میانه روایت با مثال و توضیح روشن پیش برود؛ پایان جمع‌بندی و دعوت طبیعی به دنبال‌کردن کانال داشته باشد. از تکرار، اغراق، تیتر گمراه‌کننده و ادعاهای قطعی بدون پشتوانه پرهیز کن. ساختار JSON: کلید sections و دقیقاً ۱۲ شیء با کلیدهای section و text." },
           { role: "user", content: "موضوع: " + topic + "\nمنبع: " + research.title + "\nمتن منبع:\n" + research.extract + "\nفقط واقعیت‌های پشتیبانی‌شده را در سناریو بیاور." }
         ]
       }),
@@ -1053,7 +1053,7 @@ async function buildLongFormVideoScript(topic, research) {
       text: String(item.text || "").trim().slice(0, 1200)
     }));
     const wordCount = sections.reduce((sum, item) => sum + item.text.split(/\s+/).filter(Boolean).length, 0);
-    if (sections.some(item => item.text.length < 250) || wordCount < 1100 || wordCount > 1450) {
+    if (sections.some(item => item.text.length < 250) || wordCount < 1250 || wordCount > 1450) {
       console.warn("Long-form script rejected by length quality gate:", wordCount);
       return null;
     }
