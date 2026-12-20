@@ -340,7 +340,7 @@ function chooseTopic() {
 
 // Automatic topic engine: adds one researched, non-duplicate idea to the persistent queue every two hours.
 function normalizeTopic(value) {
-  return String(value || "").toLowerCase().replace(/[؟?!.،,:؛\\sـ]+/g, "").trim();
+  return String(value || "").toLowerCase().replace(/[؟?!.،,:؛\sـ]+/g, "").trim();
 }
 async function generateFreshTopic() {
   const known = new Set([...recentTopics, ...contentQueue.map(item => item.topic)].map(normalizeTopic));
@@ -423,11 +423,6 @@ app.get("/api/queue", (_req, res) => {
     count: contentQueue.length,
     items: contentQueue.slice(0, 100)
   });
-});
-app.post("/api/queue/run", async (_req, res) => {
-  const result = await addScheduledTopic();
-  if (!result.added) return res.status(503).json({ added: false, reason: result.reason, message: "موضوع تازه‌ای اضافه نشد؛ ممکن است سهمیه رایگان هوش مصنوعی تمام شده یا موضوع یکتا در دسترس نباشد." });
-  res.json({ added: true, item: result.entry, count: contentQueue.length });
 });
 function startTopicScheduler() {
   const intervalMs = 2 * 60 * 60 * 1000;
