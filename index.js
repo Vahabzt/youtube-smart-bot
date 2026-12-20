@@ -351,7 +351,7 @@ const topicPool = [
   { category: "دانستنی‌های عجیب و واقعی", topics: ["چرا اثر انگشت هر انسان الگوی منحصربه‌فردی دارد؟", "چگونه بعضی گیاهان حشرات را شکار می‌کنند؟", "چرا زمان در ارتفاعات اندکی متفاوت می‌گذرد؟", "چه چیزی باعث می‌شود رعدوبرق شکل‌های متفاوتی داشته باشد؟", "چگونه دانشمندان سن یک شهاب‌سنگ را تخمین می‌زنند؟"] }
 ];
 const recentTopics = persistentState.recentTopics;
-const contentQueue = persistentState.contentQueue || [];
+let contentQueue = persistentState.contentQueue || [];
 const trendClips = persistentState.trendClips || [];
 let lastTrendScanAt = persistentState.lastTrendScanAt || null;
 let lastScheduledTopicAt = persistentState.lastScheduledTopicAt || null;
@@ -364,6 +364,17 @@ let growthScanBusy = false;
 const growthInsights = persistentState.growthInsights || [];
 let lastAnalyticsScanAt = persistentState.lastAnalyticsScanAt || null;
 let analyticsScanBusy = false;
+
+// Keep legacy persisted queue entries inside the channel's seven approved categories.
+const allowedQueueCategories = new Set(topicPool.map(group => group.category));
+const rejectedLegacyTopics = contentQueue.filter(item => !allowedQueueCategories.has(item.category));
+if (rejectedLegacyTopics.length) {
+  for (const item of rejectedLegacyTopics) {
+    if (item.topic) recentTopics.unshift(item.topic);
+  }
+  contentQueue = contentQueue.filter(item => allowedQueueCategories.has(item.category));
+  console.warn("Removed", rejectedLegacyTopics.length, "legacy queue item(s) outside the seven approved categories.");
+}
 async function researchTopic(topic) {
   const headers = { "User-Agent": "YouTubeSmartBot/1.0 (educational channel; contact: support@example.com)" };
   const searchTerm = String(topic).replace(/[؟?]/g, "").trim();
