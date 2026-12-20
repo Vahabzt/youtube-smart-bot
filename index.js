@@ -691,7 +691,10 @@ app.post("/api/chat", async (req, res) => {
       const c = result.data.items?.[0];
       if (!c) reply = "کانال متصل‌شده پیدا نشد.";
       else reply = "کانال متصل است: " + c.snippet.title + "\\nشناسه: " + c.id + "\\nتعداد ویدیوها: " + (c.statistics?.videoCount || "نامشخص") + "\\nبازدید کل: " + (c.statistics?.viewCount || "نامشخص");
-    } else if (/ویدیو|آپلودها|بارگذاری/.test(normalized)) {
+    } else if (/ویدیو بساز|ویدیو تولید کن|فایل ویدیو/.test(normalized)) {
+      reply = "برای ساخت فایل ویدیویی از مسیر تولید ویدیو استفاده کن. این نسخه چت هنوز تولید ویدیو را مستقیماً اجرا نمی‌کند؛ هیچ ویدیویی بدون بررسی کیفیت به کانال فرستاده نمی‌شود.";
+      actionUrl = "/api/video";
+    } else if (/ویدیوهای اخیر|آخرین ویدیو|آپلودها|بارگذاری‌های کانال/.test(normalized)) {
       const yt = getYouTube();
       const ch = await yt.channels.list({ part: ["contentDetails"], mine: true });
       const playlistId = ch.data.items?.[0]?.contentDetails?.relatedPlaylists?.uploads;
@@ -711,9 +714,6 @@ app.post("/api/chat", async (req, res) => {
       const research = await researchTopic(picked.topic);
       const script = buildShortScript(picked.topic, research);
       reply = script ? "برنامه محتوایی آماده بازبینی است.\\nموضوع: " + picked.topic + "\\n\\n" + script.map(x=>x.section + ": " + x.text).join("\\n\\n") + "\\n\\nمنبع: " + research.url : "برای موضوع انتخاب‌شده منبع پژوهشی قابل اتکا پیدا نشد؛ متن ساخته یا منتشر نشد.";
-    } else if (/بساز|تولید کن|ویدیو/.test(normalized)) {
-      reply = "برای ساخت فایل ویدیویی از مسیر تولید ویدیو استفاده کن. این نسخه چت هنوز تولید ویدیو را مستقیماً اجرا نمی‌کند؛ هیچ ویدیویی بدون بررسی کیفیت به کانال فرستاده نمی‌شود.";
-      actionUrl = "/api/video";
     } else if (/منتشر|عمومی|آپلود کن/.test(normalized)) {
       reply = "برای امنیت کانال، دستور انتشار از چت عمومی اجرا نمی‌شود. ابتدا باید ویدیو را بررسی کنی و انتشار را جداگانه و صریح تأیید کنی.";
     } else {
