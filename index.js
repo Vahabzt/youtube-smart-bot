@@ -62,14 +62,16 @@ function loadPersistentState() {
     return {
       tokens,
       pendingState: typeof saved.pendingState === "string" ? saved.pendingState : null,
-      recentTopics: Array.isArray(saved.recentTopics) ? saved.recentTopics.slice(0, 20) : [],
+      recentTopics: Array.isArray(saved.recentTopics) ? saved.recentTopics.slice(0, 100) : [],
+      contentQueue: Array.isArray(saved.contentQueue) ? saved.contentQueue.slice(0, 200) : [],
+      lastScheduledTopicAt: typeof saved.lastScheduledTopicAt === "string" ? saved.lastScheduledTopicAt : null,
       uploadRequests: saved.uploadRequests && typeof saved.uploadRequests === "object" ? saved.uploadRequests : {},
       autoUploadAuthorized: saved.autoUploadAuthorized === true,
       chatHistory: Array.isArray(saved.chatHistory) ? saved.chatHistory.slice(-40) : []
     };
   } catch (error) {
     if (error.code !== "ENOENT") console.warn("Persistent state could not be loaded:", error.message);
-    return { tokens: null, pendingState: null, recentTopics: [], uploadRequests: {}, autoUploadAuthorized: false };
+    return { tokens: null, pendingState: null, recentTopics: [], contentQueue: [], lastScheduledTopicAt: null, uploadRequests: {}, autoUploadAuthorized: false };
   }
 }
 const persistentState = loadPersistentState();
@@ -99,7 +101,9 @@ function persistState() {
     version: 1,
     encryptedTokens,
     pendingState,
-    recentTopics: typeof recentTopics !== "undefined" ? recentTopics.slice(0, 20) : persistentState.recentTopics,
+    recentTopics: typeof recentTopics !== "undefined" ? recentTopics.slice(0, 100) : persistentState.recentTopics,
+    contentQueue: typeof contentQueue !== "undefined" ? contentQueue.slice(0, 200) : (persistentState.contentQueue || []),
+    lastScheduledTopicAt: typeof lastScheduledTopicAt !== "undefined" ? lastScheduledTopicAt : persistentState.lastScheduledTopicAt,
     uploadRequests: typeof uploadRequests !== "undefined" ? uploadRequests : (persistentState.uploadRequests || {}),
     autoUploadAuthorized,
     chatHistory: chatHistory.slice(-40)
@@ -277,6 +281,9 @@ const topicPool = [
   { category: "طبیعت و جغرافیا", topics: ["چرا ایران چهار فصل متفاوت دارد؟", "بلندترین قله‌های ایران چه ویژگی‌هایی دارند؟", "غارهای نمکی ایران چگونه شکل می‌گیرند؟", "جزیره هرمز چرا رنگارنگ است؟"] }
 ];
 const recentTopics = persistentState.recentTopics;
+const contentQueue = persistentState.contentQueue || [];
+let lastScheduledTopicAt = persistentState.lastScheduledTopicAt || null;
+let topicSchedulerBusy = false;
 const uploadRequests = persistentState.uploadRequests || {};
 const chatHistory = persistentState.chatHistory || [];
 async function researchTopic(topic) {
@@ -326,10 +333,112 @@ function chooseTopic() {
     .filter(item => !recentTopics.includes(item.topic));
   const chosen = choices[Math.floor(Math.random() * choices.length)] || { topic: "شگفتی‌های ایران", category: "دانستنی‌های ایران" };
   recentTopics.unshift(chosen.topic);
-  recentTopics.splice(20);
+  recentTopics.splice(100);
   persistState();
   return chosen;
 }
+
+// Automatic topic engine: adds one researched, non-duplicate idea to the persistent queue every two hours.
+function normalizeTopic(value) {
+  return String(value || "").toLowerCase().replace(/[؟?!.،,:؛\\sـ]+/g, "").trim();
+}
+async function generateFreshTopic() {
+  const known = new Set([...recentTopics, ...contentQueue.map(item => item.topic)].map(normalizeTopic));
+  if (process.env.GROQ_API_KEY) {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const response = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+        method: "POST",
+        headers: { "Authorization": "Bearer " + process.env.GROQ_API_KEY, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          model: "openai/gpt-oss-120b", temperature: 0.9, max_completion_tokens: 300,
+          messages: [
+            { role: "system", content: "برای کانال فارسی دانستنی‌های ایران فقط یک ایده ویدیوی تازه، دقیق، جذاب و قابل تحقیق پیشنهاد بده. موضوع نباید کلی یا تکراری باشد. فقط JSON معتبر با کلیدهای topic و category برگردان؛ بدون Markdown. موضوع در حوزه تاریخ، جغرافیا، طبیعت، فرهنگ، معماری، میراث و دانش ایران باشد." },
+            { role: "user", content: "یک موضوع متفاوت و غیرتکراری پیشنهاد بده. موضوعات اخیر/در صف: " + [...recentTopics, ...contentQueue.map(item => item.topic)].slice(0, 50).join(" | ") }
+          ]
+        }),
+        signal: AbortSignal.timeout(25000)
+      });
+      if (!response.ok) {
+        if (response.status === 429) console.warn("Topic AI free quota exhausted; using local topic pool.");
+        else console.warn("Topic AI provider returned HTTP", response.status);
+        break;
+      }
+      const data = await response.json();
+      const raw = data.choices?.[0]?.message?.content || "";
+      try {
+        const cleaned = raw.replace(/\`\`\`json/gi, "").replace(/\`\`\`/g, "").trim();
+        const parsed = JSON.parse(cleaned);
+        const topic = String(parsed.topic || "").trim().slice(0, 180);
+        const category = String(parsed.category || "دانستنی‌های ایران").trim().slice(0, 80);
+        if (topic.length >= 8 && !known.has(normalizeTopic(topic))) return { topic, category, source: "AI" };
+      } catch (_) {}
+    }
+  }
+  const fallback = topicPool.flatMap(group => group.topics.map(topic => ({ topic, category: group.category })))
+    .find(item => !known.has(normalizeTopic(item.topic)));
+  return fallback ? { ...fallback, source: "topic_pool" } : null;
+}
+async function addScheduledTopic() {
+  if (topicSchedulerBusy) return { added: false, reason: "busy" };
+  topicSchedulerBusy = true;
+  try {
+    const picked = await generateFreshTopic();
+    if (!picked) return { added: false, reason: "no_unique_topic_available" };
+    const duplicate = contentQueue.some(item => normalizeTopic(item.topic) === normalizeTopic(picked.topic));
+    if (duplicate) return { added: false, reason: "duplicate" };
+    let research = null;
+    try { research = await researchTopic(picked.topic); } catch (_) {}
+    const entry = {
+      id: crypto.randomUUID(),
+      topic: picked.topic,
+      category: picked.category,
+      addedAt: new Date().toISOString(),
+      status: "queued",
+      researchStatus: research?.extract ? "source_found" : "source_pending",
+      sourceUrl: research?.url || null,
+      sourceTitle: research?.title || null,
+      origin: picked.source || "scheduler"
+    };
+    contentQueue.unshift(entry);
+    contentQueue.splice(200);
+    recentTopics.unshift(picked.topic);
+    recentTopics.splice(100);
+    lastScheduledTopicAt = entry.addedAt;
+    persistState();
+    console.log("Scheduled topic added to content queue:", picked.topic);
+    return { added: true, entry };
+  } catch (error) {
+    console.error("Automatic topic scheduler failed:", error.message);
+    return { added: false, reason: "error" };
+  } finally {
+    topicSchedulerBusy = false;
+  }
+}
+app.get("/api/queue", (_req, res) => {
+  res.json({
+    channel: "دانستنی‌های ایران",
+    intervalHours: 2,
+    automaticScheduler: true,
+    lastAddedAt: lastScheduledTopicAt,
+    count: contentQueue.length,
+    items: contentQueue.slice(0, 100)
+  });
+});
+app.post("/api/queue/run", async (_req, res) => {
+  const result = await addScheduledTopic();
+  if (!result.added) return res.status(503).json({ added: false, reason: result.reason, message: "موضوع تازه‌ای اضافه نشد؛ ممکن است سهمیه رایگان هوش مصنوعی تمام شده یا موضوع یکتا در دسترس نباشد." });
+  res.json({ added: true, item: result.entry, count: contentQueue.length });
+});
+function startTopicScheduler() {
+  const intervalMs = 2 * 60 * 60 * 1000;
+  const check = async () => {
+    const last = lastScheduledTopicAt ? Date.parse(lastScheduledTopicAt) : 0;
+    if (!last || Date.now() - last >= intervalMs) await addScheduledTopic();
+  };
+  setTimeout(check, 8000);
+  setInterval(check, 60 * 1000);
+}
+
 // One-call daily content plan: chooses one topic and returns research plus a reviewable Shorts script.
 app.get("/api/plan", async (_req, res) => {
   const picked = chooseTopic();
@@ -846,5 +955,5 @@ app.post("/api/chat", async (req, res) => {
 persistState();
 
 app.listen(process.env.PORT || 3000, () => {
-  console.log(`YouTube Smart Bot listening on port ${process.env.PORT || 3000}`);
+  console.log(`YouTube Smart Bot listening on port ${process.env.PORT || 3000}`);\n  startTopicScheduler();
 });
