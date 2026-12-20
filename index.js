@@ -320,6 +320,20 @@ const ffmpegPath = require("ffmpeg-static");
 function xmlEscape(value) {
   return String(value || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 }
+async function ensurePersianFont() {
+  const fontDir = path.join(os.homedir(), ".local", "share", "fonts");
+  const fontPath = path.join(fontDir, "NotoNaskhArabic.ttf");
+  await fs.promises.mkdir(fontDir, { recursive: true });
+  try {
+    await fs.promises.access(fontPath);
+  } catch (_) {
+    const fontUrl = "https://raw.githubusercontent.com/google/fonts/main/ofl/notonaskharabic/NotoNaskhArabic%5Bwght%5D.ttf";
+    const response = await fetch(fontUrl, { headers: { "User-Agent": "YouTubeSmartBot/1.0" } });
+    if (!response.ok) throw new Error("Persian font download failed: HTTP " + response.status);
+    await fs.promises.writeFile(fontPath, Buffer.from(await response.arrayBuffer()));
+  }
+  await runFile("fc-cache", ["-f", fontDir], { timeout: 20000 });
+}
 function makeSlideSvg(heading, body, index, total, source) {
   const lines = [];
   const words = String(body || "").split(/\s+/);
@@ -331,11 +345,12 @@ function makeSlideSvg(heading, body, index, total, source) {
   if (line) lines.push(line);
   const visible = lines.slice(0, 5);
   const bodySvg = visible.map((item, n) =>
-    '<text x="900" y="' + (470 + n * 82) + '" text-anchor="end" font-size="43" fill="#ffffff">' + xmlEscape(item) + '</text>'
+    '<text x="900" y="' + (470 + n * 82) + '" text-anchor="end" font-size="43" font-family="Noto Naskh Arabic" direction="rtl" unicode-bidi="plaintext" fill="#ffffff">' + xmlEscape(item) + '</text>'
   ).join("");
-  return '<svg width="1080" height="1920" xmlns="http://www.w3.org/2000/svg"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#102b46"/><stop offset="1" stop-color="#176b70"/></linearGradient></defs><rect width="1080" height="1920" fill="url(#g)"/><circle cx="890" cy="240" r="260" fill="#ffffff" opacity=".06"/><circle cx="120" cy="1650" r="360" fill="#ffffff" opacity=".05"/><text x="900" y="190" text-anchor="end" font-size="42" fill="#b9e8dd">دانستنی‌های ایران</text><text x="900" y="340" text-anchor="end" font-size="58" font-weight="bold" fill="#ffd166">' + xmlEscape(heading) + '</text>' + bodySvg + '<text x="900" y="1740" text-anchor="end" font-size="30" fill="#d7e8ef">وهاب طرهان | ربات هوشمند</text><text x="900" y="1820" text-anchor="end" font-size="24" fill="#b9d1d9">' + (index + 1) + ' / ' + total + (source ? '  •  منبع: ویکی‌پدیا' : '') + '</text></svg>';
+  return '<svg width="1080" height="1920" xmlns="http://www.w3.org/2000/svg"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#102b46"/><stop offset="1" stop-color="#176b70"/></linearGradient></defs><rect width="1080" height="1920" fill="url(#g)"/><circle cx="890" cy="240" r="260" fill="#ffffff" opacity=".06"/><circle cx="120" cy="1650" r="360" fill="#ffffff" opacity=".05"/><text x="900" y="190" text-anchor="end" font-size="42" font-family="Noto Naskh Arabic" direction="rtl" unicode-bidi="plaintext" fill="#b9e8dd">دانستنی‌های ایران</text><text x="900" y="340" text-anchor="end" font-size="58" font-family="Noto Naskh Arabic" direction="rtl" unicode-bidi="plaintext" font-weight="bold" fill="#ffd166">' + xmlEscape(heading) + '</text>' + bodySvg + '<text x="900" y="1740" text-anchor="end" font-size="30" font-family="Noto Naskh Arabic" direction="rtl" unicode-bidi="plaintext" fill="#d7e8ef">وهاب طرهان | ربات هوشمند</text><text x="900" y="1820" text-anchor="end" font-size="24" font-family="Noto Naskh Arabic" direction="rtl" unicode-bidi="plaintext" fill="#b9d1d9">' + (index + 1) + ' / ' + total + (source ? '  •  منبع: ویکی‌پدیا' : '') + '</text></svg>';
 }
 async function createShortVideo(plan) {
+  await ensurePersianFont();
   const dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), "yt-smart-"));
   try {
     const sections = plan.script;
