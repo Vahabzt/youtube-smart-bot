@@ -433,9 +433,9 @@ app.get("/api/queue", (_req, res) => {
   });
 });
 function readJsonStringAfter(text, marker) {
-  const start = text.indexOf(marker);
-  if (start < 0) return null;
-  const quote = text.indexOf('"', start + marker.length - 1);
+  const at = text.indexOf(marker);
+  if (at < 0) return null;
+  const quote = text.indexOf('"', at + marker.length);
   if (quote < 0) return null;
   let escaped = false;
   for (let i = quote + 1; i < text.length; i++) {
@@ -448,12 +448,13 @@ function readJsonStringAfter(text, marker) {
   return null;
 }
 function readSimpleTextAfter(text, marker) {
-  const start = text.indexOf(marker);
-  if (start < 0) return null;
-  const valueStart = start + marker.length;
+  const at = text.indexOf(marker);
+  if (at < 0) return null;
+  const valueStart = at + marker.length;
   const end = text.indexOf('"', valueStart);
   return end < 0 ? null : text.slice(valueStart, end);
 }
+let trendScanBusy = false;
 async function scanTrendingClips() {
   const intervalMs = 2 * 60 * 60 * 1000;
   const last = lastTrendScanAt ? Date.parse(lastTrendScanAt) : 0;
@@ -480,7 +481,10 @@ async function scanTrendingClips() {
       try {
         const searchUrl = "https://www.youtube.com/results?search_query=" + encodeURIComponent(term) + "&sp=CAMSAhAB";
         const response = await fetch(searchUrl, {
-          headers: { "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36", "Accept-Language": "fa-IR,fa;q=0.9,en;q=0.7" },
+          headers: {
+            "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36",
+            "Accept-Language": "fa-IR,fa;q=0.9,en;q=0.7"
+          },
           signal: AbortSignal.timeout(20000)
         });
         if (!response.ok) continue;
@@ -493,9 +497,13 @@ async function scanTrendingClips() {
           if (at < 0) break;
           cursor = at + marker.length;
           const videoId = html.slice(cursor, cursor + 11);
-          if (!/^[A-Za-z0-9_-]{11}$/.test(videoId) || seen.has(videoId)) continue;
+          const validId = videoId.length === 11 && [...videoId].every(ch =>
+            (ch >= "a" && ch <= "z") || (ch >= "A" && ch <= "Z") ||
+            (ch >= "0" && ch <= "9") || ch === "_" || ch === "-"
+          );
+          if (!validId || seen.has(videoId)) continue;
           const segment = html.slice(at, at + 6000);
-          const title = readJsonStringAfter(segment, '"text":');
+          const title = readJsonStringAfter(segment, '"title":{"runs":[{"text":');
           if (!title) continue;
           const entry = {
             id: crypto.randomUUID(),
@@ -535,7 +543,6 @@ async function scanTrendingClips() {
     trendScanBusy = false;
   }
 }
-let trendScanBusy = false;
 app.get("/api/trends", (_req, res) => {
   res.json({
     channel: "دانستنی‌های ایران",
@@ -1000,3 +1007,79 @@ app.post("/api/chat", async (req, res) => {
       reply = "درخواست ساخت ویدیو ثبت شد. برای ساخت فایل MP4 روی لینک زیر بزن؛ ویدیو با گویندگی فارسی و تصویرهای مستند/صحنه‌های متحرک آماده می‌شود. هیچ آپلودی در یوتیوب انجام نمی‌شود.";
       actionUrl = "/api/video?topic=" + encodeURIComponent(topic);
     } else if (process.env.GROQ_API_KEY) {
+      const messages = [
+        { role: "system", content: "تو دستیار هوشمند فارسی‌زبان برنامه «ربات هوشمند» برای کانال «دانستنی‌های ایران» هستی. طبیعی، دقیق، مفید و شفاف پاسخ بده. می‌توانی درباره موضوعات عمومی گفتگو کنی، ایده و سناریو بسازی و درباره مدیریت کانال راهنمایی بدهی. هیچ‌گاه ادعا نکن کاری را در یوتیوب، Railway یا سرویس دیگری انجام داده‌ای مگر اینکه ابزار مربوطه واقعاً اجرا شده باشد. تو اجازه اجرای ابزار، انتشار، آپلود، خرید، پرداخت یا تغییر تنظیمات را نداری؛ برای چنین کارهایی فقط راهنمایی بده و تأیید صریح کاربر را لازم بدان. اگر مطمئن نیستی، صادقانه بگو. پاسخ را به فارسی و متناسب با پرسش کاربر بنویس." },
+        ...chatHistory.slice(-12).map(item => ({ role: item.role === "assistant" ? "assistant" : "user", content: String(item.text || "").slice(0, 3000) })),
+        { role: "user", content: message }
+      ];
+      const aiResponse = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+        method: "POST",
+        headers: { "Authorization": "Bearer " + process.env.GROQ_API_KEY, "Content-Type": "application/json" },
+        body: JSON.stringify({ model: "openai/gpt-oss-120b", messages, temperature: 0.6, max_completion_tokens: 1200 }),
+        signal: AbortSignal.timeout(30000)
+      });
+      if (!aiResponse.ok) {
+        const status = aiResponse.status;
+        if (status === 429) throw new Error("AI_FREE_QUOTA");
+        throw new Error("AI_PROVIDER_HTTP_" + status);
+      }
+      const aiData = await aiResponse.json();
+      reply = aiData.choices?.[0]?.message?.content?.trim() || "پاسخی از هوش مصنوعی دریافت نشد؛ دوباره تلاش کن.";
+    } else if (/راهنما|کمک|چه کار|دستور/.test(normalized)) {
+      reply = "می‌توانی این دستورها را بنویسی:\\n• وضعیت ربات\\n• اطلاعات کانال\\n• ویدیوهای اخیر کانال\\n• موضوع جدید پیشنهاد بده\\n• برنامه محتوایی بساز\\n\\nانتشار عمومی و آپلود از این چت عمداً قفل است تا بدون تأیید تو ویدیویی منتشر نشود.";
+    } else if (/وضعیت|آنلاین|سلامت/.test(normalized)) {
+      reply = "وضعیت ربات: آنلاین\\nاتصال گوگل: " + (savedTokens ? "متصل" : "متصل نیست") + "\\nذخیره‌سازی پایدار: فعال\\nتأیید انتشار عمومی: لازم است.";
+    } else if (/اطلاعات کانال|کانال من|مشخصات کانال/.test(normalized)) {
+      const yt = getYouTube();
+      const result = await yt.channels.list({ part: ["snippet", "statistics"], mine: true });
+      const c = result.data.items?.[0];
+      if (!c) reply = "کانال متصل‌شده پیدا نشد.";
+      else reply = "کانال متصل است: " + c.snippet.title + "\\nشناسه: " + c.id + "\\nتعداد ویدیوها: " + (c.statistics?.videoCount || "نامشخص") + "\\nبازدید کل: " + (c.statistics?.viewCount || "نامشخص");
+    } else if (/ویدیو بساز|ویدیو تولید کن|فایل ویدیو/.test(normalized)) {
+      reply = "برای ساخت فایل ویدیویی از مسیر تولید ویدیو استفاده کن. این نسخه چت هنوز تولید ویدیو را مستقیماً اجرا نمی‌کند؛ هیچ ویدیویی بدون بررسی کیفیت به کانال فرستاده نمی‌شود.";
+      actionUrl = "/api/video";
+    } else if (/ویدیوهای اخیر|آخرین ویدیو|آپلودها|بارگذاری‌های کانال/.test(normalized)) {
+      const yt = getYouTube();
+      const ch = await yt.channels.list({ part: ["contentDetails"], mine: true });
+      const playlistId = ch.data.items?.[0]?.contentDetails?.relatedPlaylists?.uploads;
+      if (!playlistId) reply = "فهرست ویدیوهای کانال پیدا نشد.";
+      else {
+        const result = await yt.playlistItems.list({ part: ["snippet","contentDetails"], playlistId, maxResults: 5 });
+        const items = result.data.items || [];
+        reply = items.length ? "آخرین ویدیوهای کانال:\\n" + items.map((v,i)=>(i+1)+". "+v.snippet.title).join("\\n") : "هنوز ویدیویی در فهرست کانال نیست.";
+        actionUrl = "/videos";
+      }
+    } else if (/موضوع|ایده/.test(normalized)) {
+      const picked = chooseTopic();
+      const research = await researchTopic(picked.topic);
+      reply = "موضوع پیشنهادی: " + picked.topic + "\\nدسته: " + picked.category + (research?.url ? "\\nمنبع پژوهش: " + research.url : "\\nبرای این موضوع منبع خودکار پیدا نشد؛ قبل از ساخت باید بررسی شود.");
+    } else if (/برنامه|متن|سناریو|اسکریپت/.test(normalized)) {
+      const picked = chooseTopic();
+      const research = await researchTopic(picked.topic);
+      const script = buildShortScript(picked.topic, research);
+      reply = script ? "برنامه محتوایی آماده بازبینی است.\\nموضوع: " + picked.topic + "\\n\\n" + script.map(x=>x.section + ": " + x.text).join("\\n\\n") + "\\n\\nمنبع: " + research.url : "برای موضوع انتخاب‌شده منبع پژوهشی قابل اتکا پیدا نشد؛ متن ساخته یا منتشر نشد.";
+    } else if (/منتشر|عمومی|آپلود کن/.test(normalized)) {
+      reply = "برای امنیت کانال، دستور انتشار از چت عمومی اجرا نمی‌شود. ابتدا باید ویدیو را بررسی کنی و انتشار را جداگانه و صریح تأیید کنی.";
+    } else {
+      reply = "پیامت دریافت شد. برای اجرای مطمئن، لطفاً دستور را مشخص‌تر بنویس؛ مثلاً «وضعیت ربات»، «اطلاعات کانال»، «موضوع جدید پیشنهاد بده» یا «برنامه محتوایی بساز».";
+    }
+  } catch (error) {
+    console.error("In-app chat failed:", error.message);
+    if (error.message === "AI_FREE_QUOTA") reply = "سهمیه رایگان هوش مصنوعی فعلاً تمام شده است. هیچ هزینه‌ای انجام نمی‌شود؛ بعداً دوباره تلاش کن.";
+    else if (process.env.GROQ_API_KEY) reply = "اتصال هوش مصنوعی فعلاً پاسخ نداد. هیچ هزینه‌ای انجام نشده؛ کمی بعد دوباره تلاش کن.";
+    else reply = savedTokens ? "اجرای این دستور ناموفق بود. اتصال یا دسترسی کانال را بررسی می‌کنم." : "ابتدا حساب گوگل را از بخش اتصال گوگل متصل کن.";
+  }
+  chatHistory.push({ role: "user", text: message, at: new Date().toISOString() });
+  chatHistory.push({ role: "assistant", text: reply, at: new Date().toISOString() });
+  if (chatHistory.length > 40) chatHistory.splice(0, chatHistory.length - 40);
+  try { persistState(); } catch (error) { console.error("Chat history persistence failed:", error.message); }
+  res.json({ reply, actionUrl });
+});
+
+// Create the state file immediately so storage readiness is visible after startup.
+persistState();
+
+app.listen(process.env.PORT || 3000, () => {
+  console.log(`YouTube Smart Bot listening on port ${process.env.PORT || 3000}`);
+  startTopicScheduler();
+});
