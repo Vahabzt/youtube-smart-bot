@@ -1,10 +1,15 @@
-
 const express = require("express");
+const crypto = require("crypto");
 const { google } = require("googleapis");
 require("dotenv").config();
 
 const app = express();
 app.use(express.json());
+
+const required = ["GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "GOOGLE_REDIRECT_URI"];
+for (const key of required) {
+  if (!process.env[key]) console.warn(`Missing environment variable: ${key}`);
+}
 
 const oauth2Client = new google.auth.OAuth2(
   process.env.GOOGLE_CLIENT_ID,
@@ -12,62 +17,100 @@ const oauth2Client = new google.auth.OAuth2(
   process.env.GOOGLE_REDIRECT_URI
 );
 
+// Temporary in-memory session. Configure persistent encrypted storage before production.
 let savedTokens = null;
+let pendingState = null;
 
-app.get("/", (req, res) => {
-  res.send("YouTube Smart Bot is ready!");
+function getYouTube() {
+  if (!savedTokens) throw new Error("Google account is not connected. Visit /auth/google first.");
+  oauth2Client.setCredentials(savedTokens);
+  return google.youtube({ version: "v3", auth: oauth2Client });
+}
+
+app.get("/", (_req, res) => {
+  res.type("html").send(`
+    <h1>YouTube Smart Bot</h1>
+    <p>Service is running.</p>
+    <ul>
+      <li><a href="/auth/google">Connect Google / YouTube</a></li>
+      <li><a href="/channel">Channel information</a></li>
+      <li><a href="/videos">Recent uploads</a></li>
+      <li><a href="/health">Health check</a></li>
+    </ul>
+  `);
 });
 
-app.get("/auth/google", (req, res) => {
+app.get("/health", (_req, res) => {
+  res.json({ status: "online", googleConfigured: required.every(k => !!process.env[k]), connected: !!savedTokens });
+});
+
+app.get("/auth/google", (_req, res) => {
+  if (!required.every(k => !!process.env[k])) {
+    return res.status(503).send("Google OAuth environment variables are not configured.");
+  }
+  pendingState = crypto.randomBytes(24).toString("hex");
   const url = oauth2Client.generateAuthUrl({
     access_type: "offline",
     prompt: "consent",
-    scope: [
-      "https://www.googleapis.com/auth/youtube.readonly"
-    ]
+    state: pendingState,
+    scope: ["https://www.googleapis.com/auth/youtube"]
   });
   res.redirect(url);
 });
 
 app.get("/oauth2callback", async (req, res) => {
   try {
+    if (!pendingState || req.query.state !== pendingState) {
+      return res.status(400).send("Invalid or expired OAuth state. Start again at /auth/google.");
+    }
+    pendingState = null;
+    if (req.query.error) return res.status(400).send("Google authorization was not completed.");
     const { tokens } = await oauth2Client.getToken(req.query.code);
-    savedTokens = tokens;
-    oauth2Client.setCredentials(tokens);
-    res.send("اتصال گوگل موفق بود. ربات آماده بررسی کانال است.");
+    savedTokens = { ...savedTokens, ...tokens };
+    oauth2Client.setCredentials(savedTokens);
+    res.send("اتصال گوگل موفق بود. برای بررسی کانال به /channel بروید.");
   } catch (error) {
-    console.error(error);
-    res.status(500).send("خطا در اتصال گوگل");
+    console.error("OAuth callback failed:", error.message);
+    res.status(500).send("خطا در اتصال گوگل. تنظیمات OAuth را بررسی کنید.");
   }
 });
 
-app.get("/channel", async (req, res) => {
-  if (!savedTokens) {
-    return res.status(401).send("ابتدا گوگل را متصل کنید: /auth/google");
-  }
-
+app.get("/channel", async (_req, res) => {
   try {
-    const youtube = google.youtube({
-      version: "v3",
-      auth: oauth2Client
-    });
-
+    const youtube = getYouTube();
     const result = await youtube.channels.list({
-      part: ["snippet", "statistics"],
+      part: ["snippet", "statistics", "contentDetails"],
       mine: true
     });
-
     res.json(result.data);
   } catch (error) {
-    console.error(error);
-    res.status(500).send("خطا در دریافت اطلاعات کانال");
+    console.error("Channel request failed:", error.message);
+    res.status( savedTokens ? 500 : 401 ).json({ error: error.message });
   }
 });
 
-app.get("/health", (req, res) => {
-  res.json({ status: "online" });
+app.get("/videos", async (req, res) => {
+  try {
+    const youtube = getYouTube();
+    const channel = await youtube.channels.list({
+      part: ["contentDetails"],
+      mine: true
+    });
+    const uploadsId = channel.data.items?.[0]?.contentDetails?.relatedPlaylists?.uploads;
+    if (!uploadsId) return res.status(404).json({ error: "No channel or uploads playlist found." });
+
+    const result = await youtube.playlistItems.list({
+      part: ["snippet", "contentDetails"],
+      playlistId: uploadsId,
+      maxResults: Math.min(Math.max(Number(req.query.limit) || 10, 1), 50)
+    });
+    res.json(result.data);
+  } catch (error) {
+    console.error("Videos request failed:", error.message);
+    res.status(savedTokens ? 500 : 401).json({ error: error.message });
+  }
 });
 
 app.listen(process.env.PORT || 3000, () => {
-  console.log("YouTube Smart Bot started");
+  console.log(`YouTube Smart Bot listening on port ${process.env.PORT || 3000}`);
 });
