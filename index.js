@@ -176,9 +176,11 @@ app.get("/health", (_req, res) => {
       lastTrendScanAt
     },
     videoPipeline: {
-      currentFormat: "short-form",
-      tenMinuteLongFormReady: false,
-      note: "The current renderer and script builder are short-form; long-form publishing is not enabled."
+      currentFormat: "short-form plus on-demand 16:9 long-form generator",
+      tenMinuteLongFormReady: true,
+      longFormEndpoint: "/api/long-video",
+      longFormAutoPublishing: false,
+      note: "Long-form videos are generated on demand and downloaded for review; automatic long-form publishing is deliberately disabled until a successful production test."
     },
     persistence: { enabled: true, storage: dataDir, stateFile: "bot-state.json", encryptedTokens: !!tokenEncryptionKey }
   });
@@ -1002,6 +1004,64 @@ async function createShortVideo(plan) {
   }
 }
 
+async function researchLongFormTopic(topic) {
+  const headers = { "User-Agent": "YouTubeSmartBot/1.0 (educational long-form video)" };
+  const url = "https://fa.wikipedia.org/w/api.php?action=query&generator=search&gsrsearch=" +
+    encodeURIComponent(String(topic).trim()) +
+    "&gsrlimit=1&prop=extracts&explaintext=1&exsectionformat=plain&format=json&utf8=1&origin=*";
+  const response = await fetch(url, { headers, signal: AbortSignal.timeout(25000) });
+  if (!response.ok) throw new Error("Long-form research source returned HTTP " + response.status);
+  const data = await response.json();
+  const page = Object.values(data.query?.pages || {})[0];
+  const extract = String(page?.extract || "").trim();
+  if (!page || extract.length < 2500) throw new Error("Long-form research requires a detailed source article (at least 2,500 characters).");
+  return {
+    title: page.title,
+    extract: extract.slice(0, 18000),
+    url: "https://fa.wikipedia.org/?curid=" + page.pageid,
+    source: "Wikipedia Persian full article"
+  };
+}
+
+async function buildLongFormVideoScript(topic, research) {
+  if (!process.env.GROQ_API_KEY || !research?.extract || research.extract.length < 2500) return null;
+  try {
+    const response = await fetch("https://api.groq.com/openai/v1/chat/completions", {
+      method: "POST",
+      headers: { "Authorization": "Bearer " + process.env.GROQ_API_KEY, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        model: "openai/gpt-oss-120b",
+        temperature: 0.35,
+        max_completion_tokens: 8000,
+        messages: [
+          { role: "system", content: "تو نویسنده مستند بلند فارسی برای کانال دانستنی‌های ایران هستی. فقط JSON معتبر و بدون Markdown برگردان. یک سناریوی مستند ۱۰ دقیقه‌ای در ۱۲ بخش پیوسته بساز. فقط از اطلاعات منبع داده‌شده استفاده کن؛ هیچ تاریخ، عدد، نام، علت یا نقل‌قولی را از خودت نساز. اگر منبع برای ادعایی کافی نیست، آن ادعا را حذف کن. هر بخش ۸۰ تا ۱۳۰ کلمه فارسی گفتاری و روان داشته باشد. مجموع متن ۱۱۰۰ تا ۱۴۵۰ کلمه باشد. شروع در ۱۵ ثانیه اول قلاب قوی و صادقانه داشته باشد؛ میانه روایت با مثال و توضیح روشن پیش برود؛ پایان جمع‌بندی و دعوت طبیعی به دنبال‌کردن کانال داشته باشد. از تکرار، اغراق، تیتر گمراه‌کننده و ادعاهای قطعی بدون پشتوانه پرهیز کن. ساختار JSON: کلید sections و دقیقاً ۱۲ شیء با کلیدهای section و text." },
+          { role: "user", content: "موضوع: " + topic + "\nمنبع: " + research.title + "\nمتن منبع:\n" + research.extract + "\nفقط واقعیت‌های پشتیبانی‌شده را در سناریو بیاور." }
+        ]
+      }),
+      signal: AbortSignal.timeout(60000)
+    });
+    if (!response.ok) return null;
+    const data = await response.json();
+    const raw = data.choices?.[0]?.message?.content || "";
+    const cleaned = raw.replace(/^\\s*```(?:json)?/i, "").replace(/```\\s*$/, "").trim();
+    const parsed = JSON.parse(cleaned);
+    if (!Array.isArray(parsed.sections) || parsed.sections.length !== 12) return null;
+    const sections = parsed.sections.map((item, index) => ({
+      section: String(item.section || ("بخش " + (index + 1))).slice(0, 55),
+      text: String(item.text || "").trim().slice(0, 1200)
+    }));
+    const wordCount = sections.reduce((sum, item) => sum + item.text.split(/\\s+/).filter(Boolean).length, 0);
+    if (sections.some(item => item.text.length < 250) || wordCount < 1100 || wordCount > 1450) {
+      console.warn("Long-form script rejected by length quality gate:", wordCount);
+      return null;
+    }
+    return sections;
+  } catch (error) {
+    console.warn("Long-form script generation failed:", error.message);
+    return null;
+  }
+}
+
 async function buildProfessionalVideoScript(topic, research) {
   const fallback = buildShortScript(topic, research);
   if (!process.env.GROQ_API_KEY || !research?.extract) return fallback;
@@ -1068,6 +1128,36 @@ app.get("/api/video", async (_req, res) => {
     console.error("Video generation failed:", error.message);
     if (generated?.dir) await fs.promises.rm(generated.dir, { recursive: true, force: true }).catch(() => {});
     if (!res.headersSent) res.status(502).json({ error: "ساخت ویدیو ناموفق بود. لطفاً دوباره تلاش کنید.", detail: error.message });
+  }
+});
+
+// Long-form 16:9 documentary generator. This route creates a downloadable file only; it never uploads.
+app.get("/api/long-video", async (req, res) => {
+  let generated;
+  try {
+    const requestedTopic = String(req.query.topic || "").trim().slice(0, 180);
+    const picked = requestedTopic ? { category: "درخواست کاربر", topic: requestedTopic } : chooseTopic();
+    const research = await researchLongFormTopic(picked.topic);
+    const script = await buildLongFormVideoScript(picked.topic, research);
+    if (!script) return res.status(422).json({
+      error: "سناریوی مستند ۱۰ دقیقه‌ای از کنترل کیفیت عبور نکرد؛ هیچ ویدیویی ساخته یا منتشر نشد.",
+      hint: "کلید هوش مصنوعی رایگان، طول منبع پژوهش و سهمیه سرویس را بررسی کن."
+    });
+    generated = await createCinematicVideo({ ...picked, format: "long-form", research, script });
+    res.setHeader("Content-Type", "video/mp4");
+    res.setHeader("X-Video-Format", "16:9-long-form");
+    res.setHeader("X-Video-Duration-Seconds", String(generated.quality.durationSeconds));
+    res.setHeader("Content-Disposition", 'attachment; filename="danestaniha-iran-long.mp4"');
+    res.setHeader("Cache-Control", "no-store");
+    res.setHeader("X-Research-Source", research.url);
+    const stream = fs.createReadStream(generated.file);
+    stream.on("close", () => fs.promises.rm(generated.dir, { recursive: true, force: true }).catch(() => {}));
+    stream.on("error", () => fs.promises.rm(generated.dir, { recursive: true, force: true }).catch(() => {}));
+    stream.pipe(res);
+  } catch (error) {
+    console.error("Long-form video generation failed:", error.message);
+    if (generated?.dir) await fs.promises.rm(generated.dir, { recursive: true, force: true }).catch(() => {});
+    if (!res.headersSent) res.status(422).json({ error: "ساخت مستند بلند انجام نشد؛ هیچ ویدیویی منتشر نشد.", detail: error.message });
   }
 });
 
